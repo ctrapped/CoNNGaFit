@@ -82,6 +82,7 @@ def test_training_writes_valid_checkpoint(trained):
         assert tomllib.loads(hf["datasets_text"][()].decode())["radial_bins"] == radial_bins
         # image normalization and label scaling needed for inference are finite
         assert np.isfinite(hf["image_stats"][()]).all() and np.isfinite(hf["label_stats"][()]).all()
+        assert "input_asinh_scale" not in hf  # the cube is normalized without compressing it (input_scaling "linear")
         assert hf["label_stats"].shape == (2, len(targets))  # an offset and a scale for each target
     with h5py.File(run_dir / "diag" / "diagnostics" / f"{name}_LossesAndAccuracies.hdf5", "r") as hf:
         for history in ("training_losses", "validation_losses", "training_mses", "validation_mses"):
@@ -110,6 +111,20 @@ def test_checkpoint_reproduces_saved_prediction(trained):
             np.testing.assert_allclose(
                 std[m], np.squeeze(saved_uncertainty), rtol=PREDICTION_RTOL, atol=PREDICTION_ATOL
             )
+
+
+def test_asinh_input_scaling_reaches_inference(train_on_image):
+    """With input_scaling = "asinh", the checkpoint records the asinh scale, and predict compresses the cube as
+    training did, so a reloaded network gives the prediction training saved."""
+    with open(CONFIG_DIR / "hyperparams_resblock.toml", "rb") as f:
+        hyperparams = {**tomllib.load(f), **SMALL_HYPERPARAMS, "output_head": "conv", "input_scaling": "asinh"}
+    run_dir = train_on_image("asinh", hyperparams)
+    with h5py.File(run_dir / "nets" / "asinh.hdf5", "r") as hf:
+        assert hf["input_asinh_scale"][()] > 0 and np.isfinite(hf["image_stats"][()]).all()
+    model, metadata = load_model(str(run_dir / "nets" / "asinh"))
+    [(_, prediction)] = predict(model, metadata, [str(IMAGE)])
+    saved_prediction, _ = saved_test_outputs(run_dir, "asinh")
+    np.testing.assert_allclose(prediction[0], np.squeeze(saved_prediction), rtol=PREDICTION_RTOL, atol=PREDICTION_ATOL)
 
 
 def test_run_inferences_writes_expected_outputs(trained):

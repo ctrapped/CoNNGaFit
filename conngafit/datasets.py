@@ -5,6 +5,8 @@ import re
 
 import h5py
 import numpy as np
+import torch
+from torchvision.transforms import Compose, Normalize, ToTensor
 
 logger = logging.getLogger(__name__)
 
@@ -185,6 +187,30 @@ def augment_array(a, rotations, flip):
 def augmentation_suffix(rotations, flip):
     """Name suffix for an augmentation, e.g. "_r180_lr" (empty for the original)."""
     return (f"_r{90 * rotations}" if rotations else "") + ("_lr" if flip else "")
+
+
+#### Image transform ####
+INPUT_SCALINGS = ("linear", "asinh")  # The hyperparameters' input_scaling
+
+
+class AsinhCompress:
+    """x -> asinh(x / scale): linear for |x| << scale and logarithmic above it, so a datacube's brightest voxels (often
+    hundreds of times the training set's standard deviation) don't dominate the network's input. Takes a tensor or an
+    array."""
+
+    def __init__(self, scale):
+        self.scale = float(scale)
+
+    def __call__(self, x):
+        return torch.asinh(x / self.scale) if torch.is_tensor(x) else np.arcsinh(x / self.scale)
+
+
+def image_transform(mean, stdv, asinh_scale=None):
+    """The transform from a datacube as read to the network's input: to a tensor, then asinh(x / asinh_scale) if
+    asinh_scale is given (input_scaling = "asinh"), then (x - mean) / stdv. mean and stdv are of the training cubes
+    after the asinh."""
+    compress = [] if asinh_scale is None else [AsinhCompress(asinh_scale)]
+    return Compose([ToTensor(), *compress, Normalize(mean, stdv)])
 
 
 class CoNNGaFitImageDataset:

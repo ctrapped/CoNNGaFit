@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Two optional hyperparameters for every network. `upsample_mode` (`"conv_transpose"` or `"interpolation"`) sets
+  how the U-Net's decoder upsamples, which was a constructor argument only; each network keeps its default.
+  `input_scaling = "asinh"` takes asinh(x / s) of every voxel before normalizing, with s the training set's standard
+  deviation, so the brightest voxels don't dominate the input; the default `"linear"` normalizes as before. The
+  checkpoint records s as `input_asinh_scale`, and `image_stats` are then of the compressed cubes, so
+  `use_model.predict` compresses the cube as training did. `datasets.image_transform` builds that transform for both.
 - `blocks.SelfAttention`: self-attention over every position of a feature map, voxels of a cube or pixels of a map
   (GroupNorm, 1x1 q/k/v, scaled dot-product attention and a zero-initialised output projection added to the input).
   The `resblock`, `ddpm`, `resblock_2d` and `ddpm_2d` networks add it after the residual blocks of the encoder and
