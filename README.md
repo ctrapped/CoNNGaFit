@@ -109,13 +109,13 @@ Each path is a VOF output directory, containing one folder per inclination (`i45
 | | `block_dropout_rate` | Channel-wise dropout inside every block (off by default) |
 | | `upsample_mode` (optional) | How the U-Net's decoder upsamples: `"conv_transpose"` (a learned stride-2 transposed conv; the default for `resblock` and `resblock_2d`) or `"interpolation"` (interpolation, then a 1×1 conv; the default for the DDPMs), which avoids checkerboard artifacts |
 | | `input_scaling` (optional) | `"linear"` (the default) normalizes each cube as it is; `"asinh"` first takes asinh(x / s), with s the training set's standard deviation, so the brightest voxels don't dominate the input |
-| | `label_scaling` | `"none"`, `"symmetric"` (divide by max \|label\|) or `"one-sided"` (map [min, max] to [-1, 1]). The DDPM clips its samples to [-1, 1] unless `"none"` |
+| | `label_scaling` | `"none"`, `"symmetric"` (divide by max \|label\|), `"one-sided"` (map [min, max] to [-1, 1]) or `"asinh"` (asinh(label / s), with s the median nonzero \|label\|, divided by its max \|.\|: for heavy-tailed targets such as radial velocity, whose few extreme values would squeeze the rest toward 0). The DDPM clips its samples to [-1, 1] unless `"none"` |
 | | `predict_every` | Predict the training and validation sets, and so score their accuracy and MSE, every `predict_every` epochs and on the final epoch; the loss is computed every epoch |
 | | `seed` | Random seed for weight initialization, dropout, batch order and the diffusion noise; the same seed, data and settings on the same machine give the same network |
 | ResBlock (`resblock` and `resblock_2d`) | `output_head` (`resblock` only) | `"conv_halfres"`, `"conv"` or `"fc"` (see the comments in the file) |
 | | `n_fc` (optional, `resblock` only) | Width of the fully connected head's hidden layers (`output_head = "fc"` only) |
 | | `dropout_rate` | Dropout before the output layer |
-| | `predict_variance` | `true` also predicts each value's 1σ uncertainty: the network outputs a mean and log-variance and trains with `nn.GaussianNLLLoss` instead of MSE. Needs `label_scaling = "symmetric"` or `"one-sided"` |
+| | `predict_variance` | `true` also predicts each value's 1σ uncertainty: the network outputs a mean and log-variance and trains with `nn.GaussianNLLLoss` instead of MSE. Needs `label_scaling = "symmetric"`, `"one-sided"` or `"asinh"` |
 | | `mass_weight_power` (optional) | Weights each pixel's (or ring's) loss by mass to this power, normalized per image (0: unweighted, the default; 0.5 is a good start). Meant for velocity targets; pixels with no mass aren't trained, so their predictions and 1σ aren't meaningful |
 | DDPM (`ddpm` and `ddpm_2d`) | `n_timesteps`, `schedule` | Diffusion steps, and the noise schedule: `"cosine"` or `"linear"` |
 | | `n_samples` | Posterior samples per prediction. Each sample takes `n_timesteps` denoiser passes, so set `predict_every` to keep predictions during training affordable |

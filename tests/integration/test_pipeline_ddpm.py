@@ -13,22 +13,25 @@ from conftest import CONFIG_DIR, IMAGE, IMAGE_SHAPE, TARGET, expected_shape, sav
 
 from conngafit.use_model import load_model, predict, run_inferences
 
-# (run name, targets): one target, and two the demo images carry, predicted together
-RUNS = [("ddpm", [TARGET]), ("ddpm_two_targets", ["mass", "rotational_momentum"])]
+# (run name, targets, label_scaling): one target, two the demo images carry, predicted together, and one target with
+# asinh label scaling, whose samples are converted to physical units before their mean and spread are taken
+RUNS = [
+    ("ddpm", [TARGET], "one-sided"),
+    ("ddpm_two_targets", ["mass", "rotational_momentum"], "one-sided"),
+    ("ddpm_asinh_labels", [TARGET], "asinh"),
+]
 # Overrides that make configs/hyperparams_ddpm.toml small enough to train and sample in seconds on a CPU
-SMALL_HYPERPARAMS = dict(
-    epochs=3, n_filt0=2, k0=3, k1=3, label_scaling="one-sided", n_timesteps=10, n_samples=2, predict_every=2
-)
+SMALL_HYPERPARAMS = dict(epochs=3, n_filt0=2, k0=3, k1=3, n_timesteps=10, n_samples=2, predict_every=2)
 # With 3 epochs and predict_every = 2, predictions are made on epoch 2 and the final epoch
 PREDICTED_EPOCHS = [False, True, True]
 
 
-@pytest.fixture(scope="module", params=RUNS, ids=[name for name, _ in RUNS])
+@pytest.fixture(scope="module", params=RUNS, ids=[name for name, *_ in RUNS])
 def trained(request, train_on_image):
     """Train once per run on IMAGE; returns (run name, targets, run folder)."""
-    name, targets = request.param
+    name, targets, label_scaling = request.param
     with open(CONFIG_DIR / "hyperparams_ddpm.toml", "rb") as f:
-        hyperparams = {**tomllib.load(f), **SMALL_HYPERPARAMS}
+        hyperparams = {**tomllib.load(f), **SMALL_HYPERPARAMS, "label_scaling": label_scaling}
     return name, targets, train_on_image(name, hyperparams, target=targets)
 
 
@@ -43,6 +46,8 @@ def test_training_writes_valid_checkpoint(trained):
         assert tuple(hf["input_shape"][()]) == (n_spec, n_y, n_x)  # built for the cube, spectral axis first
         # image normalization and label scaling needed for inference are finite
         assert np.isfinite(hf["image_stats"][()]).all() and np.isfinite(hf["label_stats"][()]).all()
+        label_scaling = hf["label_scaling"][()].decode()
+        assert ("label_asinh_scale" in hf) == (label_scaling == "asinh")  # the asinh scale, only when it is used
     with h5py.File(run_dir / "diag" / "diagnostics" / f"{name}_LossesAndAccuracies.hdf5", "r") as hf:
         for history in ("training_losses", "validation_losses"):
             assert len(hf[history][()]) == SMALL_HYPERPARAMS["epochs"], history  # one value per epoch

@@ -60,6 +60,9 @@ output_head = "conv_halfres"
 #   "none"      - train on labels in physical units
 #   "symmetric" - divide by max(|label|), to [-1, 1] (e.g. radial momentum)
 #   "one-sided" - map [min(label), max(label)] to [-1, 1] (e.g. rotational velocity)
+#   "asinh"     - asinh(label / s), then divided by its max(|.|), to [-1, 1], with s the median nonzero |label|:
+#                 linear for typical labels and logarithmic for extreme ones, so a few fast outflows don't squeeze
+#                 the rest toward 0 (e.g. radial velocity, mass flux)
 label_scaling = "none"
 
 # Weight each pixel's (or ring's) loss (MSE, or Gaussian NLL with predict_variance) by its

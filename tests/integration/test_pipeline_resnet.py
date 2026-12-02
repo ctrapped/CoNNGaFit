@@ -83,6 +83,7 @@ def test_training_writes_valid_checkpoint(trained):
         # image normalization and label scaling needed for inference are finite
         assert np.isfinite(hf["image_stats"][()]).all() and np.isfinite(hf["label_stats"][()]).all()
         assert "input_asinh_scale" not in hf  # the cube is normalized without compressing it (input_scaling "linear")
+        assert "label_asinh_scale" not in hf  # and the labels are scaled linearly
         assert hf["label_stats"].shape == (2, len(targets))  # an offset and a scale for each target
     with h5py.File(run_dir / "diag" / "diagnostics" / f"{name}_LossesAndAccuracies.hdf5", "r") as hf:
         for history in ("training_losses", "validation_losses", "training_mses", "validation_mses"):
@@ -125,6 +126,28 @@ def test_asinh_input_scaling_reaches_inference(train_on_image):
     [(_, prediction)] = predict(model, metadata, [str(IMAGE)])
     saved_prediction, _ = saved_test_outputs(run_dir, "asinh")
     np.testing.assert_allclose(prediction[0], np.squeeze(saved_prediction), rtol=PREDICTION_RTOL, atol=PREDICTION_ATOL)
+
+
+def test_asinh_label_scaling_reaches_inference(train_on_image):
+    """With label_scaling = "asinh", the checkpoint records each target's asinh scale, and a reloaded network gives
+    the prediction and 1-sigma training saved, converted to physical units the same way."""
+    with open(CONFIG_DIR / "hyperparams_resblock.toml", "rb") as f:
+        hyperparams = {
+            **tomllib.load(f),
+            **SMALL_HYPERPARAMS,
+            "output_head": "conv",
+            "label_scaling": "asinh",
+            "predict_variance": True,
+        }
+    run_dir = train_on_image("asinh_labels", hyperparams)
+    with h5py.File(run_dir / "nets" / "asinh_labels.hdf5", "r") as hf:
+        assert hf["label_asinh_scale"].shape == (1,) and hf["label_asinh_scale"][0] > 0  # one scale per target
+    model, metadata = load_model(str(run_dir / "nets" / "asinh_labels"))
+    [(_, prediction, std)] = predict(model, metadata, [str(IMAGE)], return_std=True)
+    saved_prediction, saved_uncertainty = saved_test_outputs(run_dir, "asinh_labels")
+    np.testing.assert_allclose(prediction[0], np.squeeze(saved_prediction), rtol=PREDICTION_RTOL, atol=PREDICTION_ATOL)
+    np.testing.assert_allclose(std[0], np.squeeze(saved_uncertainty), rtol=PREDICTION_RTOL, atol=PREDICTION_ATOL)
+    assert np.isfinite(std).all() and (std > 0).all()
 
 
 def test_run_inferences_writes_expected_outputs(trained):
