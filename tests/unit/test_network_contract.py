@@ -36,6 +36,16 @@ def test_default_output_is_a_map_on_the_cube_grid(network, make_model, make_cube
     assert model(cube).shape == (len(cube), 1, n_x, n_y)
 
 
+@pytest.mark.parametrize("predict_variance", [False, True])
+def test_untrained_2d_network_predicts_zero(make_model, make_cube, predict_variance):
+    """The 2-d network's output conv starts at zero, so it starts at a mean (and log-variance) of 0 everywhere,
+    however large its input."""
+    model = make_model(spectral_unet2d, randomize_output=False, predict_variance=predict_variance)
+    output = model(1e6 * make_cube())
+    for out in output if predict_variance else (output,):
+        assert not out.any()
+
+
 def test_1d_output_shape(network, make_model, make_cube):
     cube = make_cube()
     assert make_model(network, output_shape=OUTPUT_SHAPE)(cube).shape == (len(cube), 1, *OUTPUT_SHAPE)
