@@ -213,6 +213,37 @@ def image_transform(mean, stdv, asinh_scale=None):
     return Compose([ToTensor(), *compress, Normalize(mean, stdv)])
 
 
+#### Label scaling ####
+LABEL_SCALINGS = ("none", "symmetric", "one-sided", "asinh")  # The hyperparameters' label_scaling
+
+
+class LabelScaling:
+    """Converts each target's labels between physical units and the scaled units the network trains on and predicts:
+    scaled = (f(label) - offset) / scale, where f(label) = asinh(label / asinh_scale) with label_scaling = "asinh"
+    and f(label) = label otherwise. offset, scale and asinh_scale (None without asinh) broadcast over a target's map
+    or curve: (n_maps, 1, 1) for maps, (n_maps, 1) for radial curves."""
+
+    def __init__(self, offset, scale, asinh_scale=None):
+        self.offset, self.scale, self.asinh_scale = offset, scale, asinh_scale
+
+    def to_scaled(self, label):
+        """Physical labels -> scaled labels."""
+        if self.asinh_scale is not None:
+            label = np.arcsinh(label / self.asinh_scale)
+        return (label - self.offset) / self.scale
+
+    def to_physical(self, scaled):
+        """Scaled labels (or predictions, or posterior samples) -> physical units."""
+        label = scaled * self.scale + self.offset
+        return label if self.asinh_scale is None else self.asinh_scale * np.sinh(label)
+
+    def sigma_to_physical(self, scaled, sigma):
+        """A 1-sigma in physical units, from a scaled prediction and its scaled 1-sigma: half the width of the interval
+        [scaled - sigma, scaled + sigma] in physical units, so the interval keeps its coverage. That is sigma * scale
+        for a linear scaling; with asinh the physical interval is asymmetric, wider on the side away from 0."""
+        return (self.to_physical(scaled + sigma) - self.to_physical(scaled - sigma)) / 2
+
+
 class CoNNGaFitImageDataset:
     """PyTorch-style dataset of training samples from VeryObservableFIRE's optically thin projection. Each sample is
     (datacube, label, weights, index): the weights are mass ** mass_weight_power per pixel (or ring), or all

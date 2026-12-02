@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `label_scaling = "asinh"`: each target's labels become asinh(label / s), with s the median of the nonzero |label|,
+  divided by their max |.|, to [-1, 1]. Labels near s stay linear and the extremes are compressed, so a few fast
+  outflows don't squeeze most of a radial velocity or mass flux map toward 0. The checkpoint records s as
+  `label_asinh_scale`. A predicted 1σ is converted to physical units as half the width of its ±1σ interval, which
+  the asinh makes asymmetric. `use_model.predict` converts each DDPM sample to physical units before taking the
+  posterior mean and spread. `datasets.LabelScaling` does every conversion between physical and scaled labels.
 - Two optional hyperparameters for every network. `upsample_mode` (`"conv_transpose"` or `"interpolation"`) sets
   how the U-Net's decoder upsamples, which was a constructor argument only; each network keeps its default.
   `input_scaling = "asinh"` takes asinh(x / s) of every voxel before normalizing, with s the training set's standard
@@ -112,6 +118,10 @@ All notable changes to this project are documented here. The format follows
   `tests/integration/test_pipeline_ddpm.py` (the DDPM's training and inference pipeline).
 
 ### Changed
+- The accuracy during training is scored in physical units, within 0.1 label standard deviations of each label.
+  It is unchanged for the linear label scalings. `train_model.calc_label_scaling` returns a `datasets.LabelScaling`
+  and that tolerance, `save_checkpoint` and `save_batch_outputs` take a `label_scaling`, and `scale_label` is
+  removed.
 - The `resblock_2d` network's output conv starts at zero, as the DDPM's does, so an untrained network predicts a mean
   and log-variance of 0 everywhere, whatever its input. Before, a random output conv could start it at very large
   values (and, with `predict_variance`, very small variances), with huge first gradients. Models saved before load

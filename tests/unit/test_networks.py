@@ -60,7 +60,9 @@ def test_build_model_sets_upsample_mode(path, upsample_mode):
     assert {m.mode for m in model.modules() if isinstance(m, Upsample)} == {upsample_mode}
 
 
-@pytest.mark.parametrize(("key", "value"), [("upsample_mode", "nearest"), ("input_scaling", "log")])
+@pytest.mark.parametrize(
+    ("key", "value"), [("upsample_mode", "nearest"), ("input_scaling", "log"), ("label_scaling", "log")]
+)
 @pytest.mark.parametrize("path", CONFIG_FILES, ids=lambda path: path.name)
 def test_check_hyperparams_rejects_unknown_options(path, key, value):
     with open(path, "rb") as f:
@@ -68,6 +70,12 @@ def test_check_hyperparams_rejects_unknown_options(path, key, value):
     check_hyperparams(hyperparams)  # the config file itself is valid
     with pytest.raises(ValueError, match=key):
         check_hyperparams({**hyperparams, key: value})
+
+
+@pytest.mark.parametrize("path", CONFIG_FILES, ids=lambda path: path.name)
+def test_every_network_accepts_asinh_label_scaling(path):
+    with open(path, "rb") as f:
+        check_hyperparams({**tomllib.load(f), "label_scaling": "asinh"})
 
 
 def test_ddpm_rejects_radial_curves():

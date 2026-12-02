@@ -24,9 +24,11 @@ from torch.utils.data import DataLoader
 from conngafit import plotting
 from conngafit.datasets import (
     INPUT_SCALINGS,
+    LABEL_SCALINGS,
     TARGET_SETTINGS,
     AsinhCompress,
     CoNNGaFitImageDataset,
+    LabelScaling,
     image_transform,
     inclination_folders,
 )
@@ -114,8 +116,10 @@ def check_hyperparams(hyperparams):
         raise ValueError(f"hyperparams: network = {network!r} should be one of {sorted(HYPERPARAM_KEYS)}")
     check_keys(hyperparams, HYPERPARAM_KEYS[network], OPTIONAL_HYPERPARAM_KEYS[network], "hyperparams")
     label_scaling = hyperparams["label_scaling"]
-    if label_scaling not in ("none", "symmetric", "one-sided"):
-        raise ValueError(f'hyperparams: label_scaling = {label_scaling!r} should be "none", "symmetric" or "one-sided"')
+    if label_scaling not in LABEL_SCALINGS:
+        raise ValueError(
+            f'hyperparams: label_scaling = {label_scaling!r} should be "none", "symmetric", "one-sided" or "asinh"'
+        )
     mass_weight_power = hyperparams.get("mass_weight_power", 0)
     if not mass_weight_power >= 0:
         raise ValueError(f"hyperparams: mass_weight_power = {mass_weight_power!r} should be 0 or more")
@@ -124,7 +128,7 @@ def check_hyperparams(hyperparams):
         raise ValueError(f"hyperparams: predict_variance = {predict_variance!r} should be true or false")
     if predict_variance and label_scaling == "none":
         raise ValueError(
-            'hyperparams: predict_variance = true needs label_scaling = "symmetric" or "one-sided", '
+            'hyperparams: predict_variance = true needs label_scaling = "symmetric", "one-sided" or "asinh", '
             "since nn.GaussianNLLLoss floors the variance at 1e-6 in the units of the labels it trains on"
         )
     predict_every = hyperparams["predict_every"]
@@ -224,8 +228,8 @@ def predict_batch(model, x, n_samples=None):
 
 
 def count_accurate(pred, y, tolerance):
-    """Return (each sample's accuracy [%], number of accurate values) for a batch of scaled predictions and labels:
-    the values within tolerance of their label. tolerance is a number, or an array (such as each value's predicted
+    """Return (each sample's accuracy [%], number of accurate values) for a batch of predictions and labels, in the
+    same units as tolerance: the values within tolerance of their label. tolerance is a number, or an array (such as each value's predicted
     1-sigma) that broadcasts against pred."""
     within = np.abs(pred - y) < tolerance
     return within.mean(axis=tuple(range(1, within.ndim))) * 100, within.sum()  # Over each sample's every value
@@ -241,8 +245,7 @@ def save_batch_outputs(
     image_output,
     epoch,
     targets,
-    to_physical,
-    label_scale,
+    label_scaling,
     radial_bins,
     comp_images=True,
     saved=None,
@@ -253,16 +256,16 @@ def save_batch_outputs(
     batches, after the target and after the epoch.
 
     x, y, pred, sigma: the batch's cubes, labels, predictions and their 1-sigma (see predict_batch, or None), in
-        scaled label units; to_physical and label_scale (see train) convert them back to physical units.
+        scaled label units; label_scaling (a datasets.LabelScaling) converts them back to physical units.
     saved: if given, a list the batch's (predictions, labels) in physical units are appended to, for
         plotting.save_correlation_plots.
     dataset_indices: if given, save only the samples with these dataset indices.
     """
     np_x = x.cpu().float().detach().numpy()
-    np_y = to_physical(y.cpu().float().detach().numpy())
-    np_pred = to_physical(pred.cpu().detach().numpy())
-    # 1-sigma in physical units: a spread, so scaled by label_scale but not offset
-    np_sigma = None if sigma is None else sigma.cpu().detach().numpy() * label_scale
+    np_y = label_scaling.to_physical(y.cpu().float().detach().numpy())
+    scaled_pred = pred.cpu().detach().numpy()
+    np_pred = label_scaling.to_physical(scaled_pred)
+    np_sigma = None if sigma is None else label_scaling.sigma_to_physical(scaled_pred, sigma.cpu().detach().numpy())
     # Radial curves are plotted as curves, not maps
     make_comp_image = plotting.make_comp_image_1d if radial_bins is not None else plotting.make_comp_image
     for m, target in enumerate(targets):
@@ -359,10 +362,20 @@ def train_loop(
 
 
 def evaluate(
-    model, dataloader, device, predict, accuracy_tolerance, name, n_samples=None, save_batch=None, fixed_draws=None
+    model,
+    dataloader,
+    device,
+    predict,
+    accuracy_tolerance,
+    name,
+    n_samples=None,
+    save_batch=None,
+    fixed_draws=None,
+    to_physical=None,
 ):
     """Evaluate the model on the validation or test set (no gradient updates). Accuracy is the percentage of values
-    (pixels or rings) within accuracy_tolerance of their label. If the model gives an uncertainty (predict_variance,
+    (pixels or rings) within accuracy_tolerance of their label, in the units to_physical converts the scaled labels and
+    predictions to (physical units, from train; None leaves them scaled). If the model gives an uncertainty (predict_variance,
     or the ddpm's posterior spread), the log line also gives the percentage whose predicted 1-sigma interval includes
     their label.
 
@@ -400,8 +413,12 @@ def evaluate(
             np_pred = pred.cpu().float().detach().numpy()
             np_y = y.cpu().float().detach().numpy()
 
-            specific_accuracy[idx.numpy()], n_correct = count_accurate(np_pred, np_y, accuracy_tolerance)
-            if sigma is not None:  # Also count the labels within their predicted 1-sigma
+            # Accuracy within a tolerance in physical units, the same for every value whatever the label scaling
+            physical = to_physical or (lambda a: a)
+            specific_accuracy[idx.numpy()], n_correct = count_accurate(
+                physical(np_pred), physical(np_y), accuracy_tolerance
+            )
+            if sigma is not None:  # Also count the labels within their predicted 1-sigma, in scaled units
                 has_sigma = True
                 correct_1sigma += count_accurate(np_pred, np_y, sigma.cpu().float().detach().numpy())[1]
             correct += n_correct
@@ -449,44 +466,68 @@ def training_statistics(dataset, asinh_scale=None):
     return training_mean, training_stdv, labels
 
 
-def scale_label(label, label_offset, label_scale):
-    """Apply label normalization."""
-    return (label - label_offset) / label_scale
-
-
 def calc_label_scaling(labels, label_scaling, targets):
-    """Each target's label offset and scale, from every training label. Labels are scaled to
-    (label - label_offset) / label_scale for training and predictions. labels are scaled back to physical units
-    for every saved output and plot. Also gives an accuracy tolerance, in scaled units.
+    """Each target's label scaling, from every training label: labels are scaled for training and predictions, and
+    scaled back to physical units for every saved output and plot.
+      "none"      - unscaled
+      "symmetric" - divide by max(|label|), to [-1, 1] (e.g. radial momentum)
+      "one-sided" - map [min(label), max(label)] to [-1, 1] (e.g. rotational velocity)
+      "asinh"     - asinh(label / s), then divided by its max(|.|), to [-1, 1]: linear for |label| << s and
+                    logarithmic above, so a few extreme values don't squeeze the rest toward 0 (e.g. radial velocity
+                    or mass flux, with outflows far faster than most of the gas). s is the median of the nonzero
+                    |label|, a typical value that the extremes (which inflate the standard deviation) don't move
+    Also gives an accuracy tolerance, in physical units: ACCURACY_TOLERANCE label standard deviations.
 
-    Returns (label_offset, label_scale, accuracy_tolerance), each shaped to broadcast over a target's map or curve:
-    (n_maps, 1, 1) for maps, (n_maps, 1) for radial curves.
+    Returns (datasets.LabelScaling, accuracy_tolerance), each target's statistics shaped to broadcast over its map or
+    curve: (n_maps, 1, 1) for maps, (n_maps, 1) for radial curves.
     """
     n_maps = len(targets)
     all_labels = np.concatenate([label.reshape(n_maps, -1) for label in labels], axis=1)  # (n_maps, every value)
-    label_offset, label_scale = np.zeros((n_maps, 1)), np.ones((n_maps, 1))
+    label_std = np.std(all_labels, axis=1, keepdims=True)
+    label_offset, label_scale, asinh_scale = np.zeros((n_maps, 1)), np.ones((n_maps, 1)), None
+    if label_scaling == "symmetric":
+        label_scale = np.max(np.abs(all_labels), axis=1, keepdims=True)
+    elif label_scaling == "one-sided":
+        label_max = np.max(all_labels, axis=1, keepdims=True)
+        label_min = np.min(all_labels, axis=1, keepdims=True)
+        label_offset = (label_max + label_min) / 2
+        label_scale = (label_max - label_min) / 2
+    elif label_scaling == "asinh":
+        # Labels of 0 (e.g. pixels with no gas) are left out, so they don't pull s to 0
+        nonzero = [np.abs(values[values != 0]) for values in all_labels]
+        if not all(len(values) for values in nonzero):
+            zero = [target for target, values in zip(targets, nonzero) if not len(values)]
+            raise ValueError(f"label_scaling = 'asinh' needs {zero} training labels that aren't all 0")
+        asinh_scale = np.array([[np.median(values)] for values in nonzero])
+        label_scale = np.max(np.abs(np.arcsinh(all_labels / asinh_scale)), axis=1, keepdims=True)
     if label_scaling != "none":
-        if label_scaling == "symmetric":  # e.g. radial momentum: divide by max(|label|), to [-1, 1]
-            label_scale = np.max(np.abs(all_labels), axis=1, keepdims=True)
-        else:  # "one-sided", e.g. rotational velocity: [min(label), max(label)] to [-1, 1]
-            label_max = np.max(all_labels, axis=1, keepdims=True)
-            label_min = np.min(all_labels, axis=1, keepdims=True)
-            label_offset = (label_max + label_min) / 2
-            label_scale = (label_max - label_min) / 2
-        for target, offset, scale in zip(targets, label_offset[:, 0], label_scale[:, 0]):
-            if not scale > 0:
+        for m, target in enumerate(targets):
+            if not label_scale[m, 0] > 0:
                 raise ValueError(
                     f"label_scaling = {label_scaling!r} needs {target} training labels that aren't constant"
                 )
-            logger.info("Label scaling of %s (%s): offset = %.4g, scale = %.4g", target, label_scaling, offset, scale)
+            asinh = "" if asinh_scale is None else f"asinh scale = {asinh_scale[m, 0]:.4g}, "
+            logger.info(
+                "Label scaling of %s (%s): %soffset = %.4g, scale = %.4g",
+                target,
+                label_scaling,
+                asinh,
+                label_offset[m, 0],
+                label_scale[m, 0],
+            )
 
-    accuracy_tolerance = ACCURACY_TOLERANCE * np.std(all_labels, axis=1, keepdims=True) / label_scale
-    for target, tolerance in zip(targets, (accuracy_tolerance * label_scale)[:, 0]):
+    accuracy_tolerance = ACCURACY_TOLERANCE * label_std
+    for target, tolerance in zip(targets, accuracy_tolerance[:, 0]):
         logger.info("Accuracy tolerance of %s = %.4g (physical units)", target, tolerance)
 
     # Shape each target's statistics, (n_maps, 1) so far, to broadcast over its map (or curve)
     per_target = (n_maps,) + (1,) * (labels[0].ndim - 1)
-    return label_offset.reshape(per_target), label_scale.reshape(per_target), accuracy_tolerance.reshape(per_target)
+    scaling = LabelScaling(
+        label_offset.reshape(per_target),
+        label_scale.reshape(per_target),
+        None if asinh_scale is None else asinh_scale.reshape(per_target),
+    )
+    return scaling, accuracy_tolerance.reshape(per_target)
 
 
 def default_num_workers():
@@ -538,8 +579,7 @@ def save_checkpoint(
     model,
     *,
     image_stats,
-    label_offset,
-    label_scale,
+    label_scaling,
     hyperparams,
     hyperparams_text,
     datasets_text,
@@ -552,7 +592,8 @@ def save_checkpoint(
 ):
     """Save the trained network's weights to model_path + ".pt", and to model_path + ".hdf5" everything needed to
     rebuild and use it (see use_model.load_model): the image normalization (image_stats, its mean and standard
-    deviation, and input_asinh_scale with input_scaling = "asinh"), each target's label scaling, every
+    deviation, and input_asinh_scale with input_scaling = "asinh"), each target's label scaling (label_stats, its
+    offset and scale, and label_asinh_scale with label_scaling = "asinh"; see datasets.LabelScaling), every
     hyperparameter, and the parameter text of both files."""
     torch.save(model.state_dict(), model_path + ".pt")
 
@@ -561,8 +602,10 @@ def save_checkpoint(
         if input_asinh_scale is not None:  # image_stats are then of asinh(cube / input_asinh_scale)
             hf_norm.create_dataset("input_asinh_scale", data=input_asinh_scale)
         hf_norm.create_dataset(
-            "label_stats", data=np.stack([label_offset.ravel(), label_scale.ravel()])
-        )  # (2, n_maps): physical label = scaled label * label_scale + label_offset, for each target
+            "label_stats", data=np.stack([label_scaling.offset.ravel(), label_scaling.scale.ravel()])
+        )  # (2, n_maps): an offset and a scale for each target
+        if label_scaling.asinh_scale is not None:  # (n_maps,): label_stats are then of asinh(label / label_asinh_scale)
+            hf_norm.create_dataset("label_asinh_scale", data=label_scaling.asinh_scale.ravel())
         for key, value in hyperparams.items():  # Every hyperparameter of the network, including network itself
             hf_norm.create_dataset(key, data=value)
         hf_norm.create_dataset("run_name", data=run_name)
@@ -689,15 +732,8 @@ def train(
         # Linear below the training set's standard deviation and logarithmic above it; then normalize what that gives
         input_asinh_scale = training_stdv
         training_mean, training_stdv, _ = training_statistics(training_data, input_asinh_scale)
-    label_offset, label_scale, accuracy_tolerance = calc_label_scaling(labels, label_scaling, targets)
-
-    scale_labels = partial(scale_label, label_offset=label_offset, label_scale=label_scale)
-
-    def to_physical(a):
-        """
-        Revert label normalization from scale_labels back to physical units
-        """
-        return a * label_scale + label_offset
+    label_scaler, accuracy_tolerance = calc_label_scaling(labels, label_scaling, targets)
+    scale_labels = label_scaler.to_scaled
 
     transform = image_transform(training_mean, training_stdv, input_asinh_scale)
     training_data.transform = transform
@@ -731,7 +767,7 @@ def train(
         loss_label = ("Weighted " if mass_weight_power > 0 else "") + ("Gaussian NLL" if predict_variance else "MSE")
 
     # What save_batch_outputs needs to name every output and convert it back to physical units
-    output_settings = dict(targets=targets, to_physical=to_physical, label_scale=label_scale, radial_bins=radial_bins)
+    output_settings = dict(targets=targets, label_scaling=label_scaler, radial_bins=radial_bins)
 
     learning_rate = hyperparams["learning_rate"]
     weight_decay = hyperparams["weight_decay"]
@@ -847,6 +883,7 @@ def train(
             n_samples,
             save_validation,
             validation_draws,
+            label_scaler.to_physical,
         )
         if validation_outputs and radial_bins is None:  # Correlation plots compare maps
             plotting.save_correlation_plots(
@@ -857,8 +894,7 @@ def train(
         model_output_path,
         eval_model,  # The EMA weights, with the same keys as model
         image_stats=(training_mean, training_stdv),
-        label_offset=label_offset,
-        label_scale=label_scale,
+        label_scaling=label_scaler,
         hyperparams=hyperparams,
         hyperparams_text=to_toml(hyperparams),  # The full parameters, saved with the model
         datasets_text=to_toml(datasets),
@@ -884,7 +920,15 @@ def train(
             **output_settings,
         )
     final_test_loss, final_test_mse, final_test_accuracy, final_test_specific_accuracy = evaluate(
-        eval_model, test_dataloader, device, True, accuracy_tolerance, "Test", n_samples, save_test
+        eval_model,
+        test_dataloader,
+        device,
+        True,
+        accuracy_tolerance,
+        "Test",
+        n_samples,
+        save_test,
+        to_physical=label_scaler.to_physical,
     )
     if test_outputs and radial_bins is None:  # Correlation plots compare maps
         plotting.save_correlation_plots(test_outputs, targets, diagnostic_output + "_TestCorrelationPlot", epochs - 1)

@@ -10,7 +10,13 @@ import numpy as np
 import torch
 from matplotlib import pyplot as plt
 
-from conngafit.datasets import TARGET_SETTINGS, CoNNGaFitImageInferenceDataset, image_transform, ring_radii
+from conngafit.datasets import (
+    TARGET_SETTINGS,
+    CoNNGaFitImageInferenceDataset,
+    LabelScaling,
+    image_transform,
+    ring_radii,
+)
 from conngafit.networks import DIFFUSION_NETWORKS, build_model
 from conngafit.plotting import make_image
 
@@ -67,33 +73,41 @@ def predict(model, metadata, image_paths, save_latent_images=False, return_std=F
         raise ValueError("return_samples needs a ddpm network")
     image_mean, image_stdv = metadata["image_stats"]  # Normalized like the training images
     input_asinh_scale = metadata.get("input_asinh_scale")  # Only with input_scaling = "asinh"
-    # One offset and scale per target, shaped to broadcast over each target's map (or radial curve)
+    # Each target's label scaling, shaped to broadcast over its map (or radial curve)
     stats_shape = (-1, 1) if "radial_bins" in metadata else (-1, 1, 1)
     label_offset, label_scale = (np.reshape(stats, stats_shape) for stats in metadata["label_stats"])
+    label_asinh_scale = metadata.get("label_asinh_scale")  # Only with label_scaling = "asinh"
+    if label_asinh_scale is not None:
+        label_asinh_scale = np.reshape(label_asinh_scale, stats_shape)
+    label_scaling = LabelScaling(label_offset, label_scale, label_asinh_scale)
     dataset = CoNNGaFitImageInferenceDataset(
         image_paths, transform=image_transform(image_mean, image_stdv, input_asinh_scale)
     )
     for name, image in zip(dataset.names, dataset):
         cube = image[None].float().to(device)
         with torch.no_grad():
-            if return_samples:
+            if metadata["network"] in DIFFUSION_NETWORKS:
                 samples = model.sample(cube, int(metadata["n_samples"]))[:, 0]  # (n_samples, n_maps, nY, nX)
-            elif metadata["network"] in DIFFUSION_NETWORKS:
-                mean, std = model.predict_with_uncertainty(cube, int(metadata["n_samples"]))
             else:
                 output = model(cube, save_latent_images)
                 mean, logvar = output if model.predict_variance else (output, None)
-                std = None if logvar is None else torch.exp(0.5 * logvar)
-        if return_samples:
-            yield name, samples.cpu().numpy() * label_scale + label_offset  # Physical units
-            continue
-        pred = mean.cpu().numpy()[0] * label_scale + label_offset  # Back to physical units
+        if metadata["network"] in DIFFUSION_NETWORKS:
+            # Each posterior sample in physical units, then their mean and spread, so these describe the posterior in
+            # physical units whatever the label scaling
+            samples = label_scaling.to_physical(samples.cpu().numpy())
+            if return_samples:
+                yield name, samples
+                continue
+            pred, std = samples.mean(axis=0), samples.std(axis=0, ddof=1)  # The unbiased (n_samples - 1) spread
+        else:
+            scaled = mean.cpu().numpy()[0]
+            pred = label_scaling.to_physical(scaled)  # Back to physical units
+            std = None
+            if logvar is not None:  # The 1-sigma, exp(logvar / 2), in physical units
+                std = label_scaling.sigma_to_physical(scaled, torch.exp(0.5 * logvar).cpu().numpy()[0])
         if not return_std:
             yield name, pred
             continue
-        # 1-sigma in physical units: a spread, so scaled by label_scale but not offset
-        if std is not None:
-            std = std.cpu().numpy()[0] * label_scale
         yield name, pred, std
 
 

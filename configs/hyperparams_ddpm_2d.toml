@@ -73,6 +73,9 @@ predict_every = 500
 #   "none"      - train on labels in physical units
 #   "symmetric" - divide by max(|label|), to [-1, 1] (e.g. mass flux)
 #   "one-sided" - map [min(label), max(label)] to [-1, 1] (e.g. rotational velocity)
+#   "asinh"     - asinh(label / s), then divided by its max(|.|), to [-1, 1], with s the median nonzero |label|:
+#                 linear for typical labels and logarithmic for extreme ones, so a few fast outflows don't squeeze
+#                 the rest toward 0 (e.g. radial velocity, mass flux)
 label_scaling = "symmetric"
 
 # Random seed for weight initialization, dropout, the order of training batches and the diffusion noise. Runs with
