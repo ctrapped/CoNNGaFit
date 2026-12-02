@@ -118,6 +118,9 @@ All notable changes to this project are documented here. The format follows
   `tests/integration/test_pipeline_ddpm.py` (the DDPM's training and inference pipeline).
 
 ### Changed
+- `plotting.save_test_map_summary` draws the true and predicted maps of signed momentum targets (`radial_momentum`,
+  `cylindrical_radial_momentum`; `plotting.DIVERGING_MAP_TARGETS`) in "seismic" on a scale symmetric about 0, so
+  white is no flow and red and blue tell outflow from inflow.
 - The accuracy during training is scored in physical units, within 0.1 label standard deviations of each label.
   It is unchanged for the linear label scalings. `train_model.calc_label_scaling` returns a `datasets.LabelScaling`
   and that tolerance, `save_checkpoint` and `save_batch_outputs` take a `label_scaling`, and `scale_label` is
@@ -227,6 +230,9 @@ All notable changes to this project are documented here. The format follows
   datasets no longer use annotation CSVs. Run `use_model.run_inferences` on the validation images instead.
 
 ### Fixed
+- `examples/train_fire2_lowres_test.py` binned a predicted momentum map into a radial curve as if it were a
+  velocity (a mass-weighted mean), but compared it with the true curve's ring sums, so its curve figure and RMS were
+  meaningless for momentum targets. It now sums momenta in each ring, and prints the RMS in the target's units.
 - `fits_to_conngafit` wrote an all-zero cube when the FITS cube had as many channels as the network takes, or when
   its image didn't bin evenly into a grid larger than the network's, crashed when the cube had an odd number of
   channels more than the network takes, and saved a negative `pixel_res_kpc` without a distance. It now converts the
