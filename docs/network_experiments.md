@@ -51,6 +51,8 @@ For a 128³ cube: stem → 32³; encoder stages 0–3 at 32³, 16³, 8³, 4³ wi
 | `attention_stages` **(main)** | list of stage indices, default `[]` | `SelfAttention` after the listed encoder stages and the decoder stage at the same resolution | Cost ∝ (voxels at that stage)². For 128³ cubes stage 3 (64 voxels) and 2 (512) are cheap, 1 (4096) is heavy, 0 (32768) is impractical |
 | `n_stages` | int ≥ 2 (default 4) | U-Net encoder depth, checked against the cube size | Fewer stages: smaller receptive field and bottleneck; more needs a larger cube |
 | `n_head_blocks` | int (default 2) | 2-d residual blocks in the `conv` head | |
+| `upsample_mode` | `"conv_transpose"` (default), `"interpolation"` | How each decoder stage (and `conv_halfres`'s extra stage) upsamples | `"interpolation"` (trilinear interpolation + 1×1×1 conv) avoids checkerboard artifacts in maps |
+| `input_scaling` | `"linear"` (default), `"asinh"` | `"asinh"` takes asinh(x / s) of every voxel before normalizing, with s the training set's standard deviation: linear below s, logarithmic above | Try it when errors trace the column density: the brightest voxels can be hundreds of s |
 
 ### Output heads
 
@@ -68,7 +70,6 @@ For a 128³ cube: stem → 32³; encoder stages 0–3 at 32³, 16³, 8³, 4³ wi
 | `n_fc_layers` | 1 | Hidden layers in the fc head (ignored if `n_fc` is a list) |
 | `fc_pool_shape` | (8, 8, 8) | Grid the fc head pools to; sets the fc input size `n_filt0 × prod(shape)` |
 | `head_channels` | 64 | Width of the `conv_halfres` head's convs |
-| `upsample_mode` | `"conv_transpose"` | Or `"interpolation"` (trilinear interpolation + 1×1×1 conv): avoids checkerboard artifacts in maps |
 | `stem_activation` | `nn.LeakyReLU` | |
 | `block_activation` | `nn.ReLU` | e.g. `nn.SiLU`, `nn.GELU` |
 | `head_activation` | ReLU (`conv`), LeakyReLU (others) | |
@@ -107,12 +108,13 @@ only: no radial curves, no `mass_weight_power`, no `predict_variance`.
 | `block_architecture`, `attention_stages` **(main)** | as for resblock | | `hyperparams_ddpm.toml` on `main` sets `attention_stages = [2]` |
 | `n_stages` | int ≥ 2 (default 4) | Denoiser depth | |
 | `n_head_blocks` | int ≥ 0 (default 2) | Full-resolution 2-d blocks in the head (`MapHead3d`) | |
+| `upsample_mode` | `"interpolation"` (default), `"conv_transpose"` | How each decoder stage upsamples | Interpolation avoids checkerboard artifacts, which look like structured noise to the denoiser |
+| `input_scaling` | as for resblock | | |
 
 ### Constructor only
 
 | Argument | Default | What it changes |
 |---|---|---|
-| `upsample_mode` | `"interpolation"` | Avoids checkerboard artifacts, which look like structured noise to the denoiser |
 | `max_groups` | 8 | Upper bound on GroupNorm groups |
 | `stem_activation`, `block_activation` | LeakyReLU, SiLU | |
 | `GaussianDiffusion(clip_range)` | (−1, 1) | Bounds on the predicted clean map during sampling |
@@ -156,6 +158,8 @@ channels.
 | `predict_variance`, `mass_weight_power` | as for resblock | | |
 | `block_architecture` | as for resblock | Every U-Net and head block | |
 | `attention_stages` | list, default `[]` | `SelfAttention` over every pixel after the listed stages | Cost ∝ (pixels at that stage)². For 128² maps stage 2 (1024 pixels) is cheap, 1 (4096) is heavy, 0 (16384) is impractical |
+| `upsample_mode` | `"conv_transpose"` (default), `"interpolation"` | How each decoder stage upsamples | `"interpolation"` (bilinear interpolation + 1×1 conv) avoids checkerboard artifacts |
+| `input_scaling` | as for resblock | | |
 | `max_grad_norm` | config: 1.0 | Gradient clipping | On in the config: an unclipped prototype diverged on one seed of three |
 
 `output_head` and `n_fc` don't apply: there is one map head and no radial curves.
@@ -164,7 +168,6 @@ channels.
 
 | Argument | Default | What it changes |
 |---|---|---|
-| `upsample_mode` | `"conv_transpose"` | Or `"interpolation"` (bilinear interpolation + 1×1 conv) |
 | `activation` | `nn.ReLU` | Every layer's activation |
 | `max_groups` | 8 | Upper bound on GroupNorm groups in self-attention |
 | `output_activation` | `nn.Identity` | As for resblock |
@@ -190,12 +193,12 @@ once per cube.
 | `n_timesteps`, `schedule`, `n_samples`, `label_scaling`, `predict_every`, `time_encoding_dim` | as for ddpm | | |
 | `block_architecture` | as for resblock | | |
 | `attention_stages` | list (config: `[2]`) | As for resblock_2d | |
+| `upsample_mode`, `input_scaling` | as for ddpm | | |
 
 ### Constructor only
 
 | Argument | Default | What it changes |
 |---|---|---|
-| `upsample_mode` | `"interpolation"` | As for ddpm |
 | `activation` | `nn.SiLU` | Every layer's activation |
 | `max_groups` | 8 | Upper bound on GroupNorm groups |
 

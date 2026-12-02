@@ -107,6 +107,8 @@ Each path is a VOF output directory, containing one folder per inclination (`i45
 | | `n_filt0`, `k0`, `k1` | Filters in the first encoder stage (doubling at each later stage), stem kernel size, residual/deconv block kernel size. For the 2-d networks: filters in the spectral encoder's first layer and the U-Net's first stage, the encoder's spectral kernel size, and every spatial kernel size |
 | | `n_stages`, `n_head_blocks` (optional) | U-Net stages (the last is the bottleneck) and 2-d residual blocks in the map head; each network's class sets the defaults |
 | | `block_dropout_rate` | Channel-wise dropout inside every block (off by default) |
+| | `upsample_mode` (optional) | How the U-Net's decoder upsamples: `"conv_transpose"` (a learned stride-2 transposed conv; the default for `resblock` and `resblock_2d`) or `"interpolation"` (interpolation, then a 1×1 conv; the default for the DDPMs), which avoids checkerboard artifacts |
+| | `input_scaling` (optional) | `"linear"` (the default) normalizes each cube as it is; `"asinh"` first takes asinh(x / s), with s the training set's standard deviation, so the brightest voxels don't dominate the input |
 | | `label_scaling` | `"none"`, `"symmetric"` (divide by max \|label\|) or `"one-sided"` (map [min, max] to [-1, 1]). The DDPM clips its samples to [-1, 1] unless `"none"` |
 | | `predict_every` | Predict the training and validation sets, and so score their accuracy and MSE, every `predict_every` epochs and on the final epoch; the loss is computed every epoch |
 | | `seed` | Random seed for weight initialization, dropout, batch order and the diffusion noise; the same seed, data and settings on the same machine give the same network |
@@ -151,7 +153,7 @@ result.validation_losses  # and the other per-epoch losses, MSEs and accuracies
 NetworkWeights/
   <run-name>.pt       trained weights
   <run-name>.hdf5     everything needed to rebuild and use the network: image normalization
-                      (image_stats), label scaling of each target (label_stats), the targets,
+                      (image_stats, and input_asinh_scale with input_scaling = "asinh"), label scaling of each target (label_stats), the targets,
                       input_shape, every hyperparameter of its network, and the full text of
                       both parameter files
 DiagnosticOutputs/

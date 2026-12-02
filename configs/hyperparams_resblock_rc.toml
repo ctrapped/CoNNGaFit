@@ -37,6 +37,14 @@ block_architecture = "post_activation"
 # Optional (default []): list of encoder stages (0 = the stem's resolution) followed by self-attention over every voxel,
 # in the encoder and in the decoder stage at the same resolution, e.g. [1,2]. Cost grows as stage's voxel count squared.
 attention_stages = []
+# Optional (default "conv_transpose"): how each decoder stage upsamples. "conv_transpose" is a learned stride-2
+# transposed conv; "interpolation" interpolates, then applies a 1x1 conv, which avoids the checkerboard artifacts a
+# transposed conv can leave in the maps.
+upsample_mode = "conv_transpose"
+# Optional (default "linear"): how each datacube is scaled before it is normalized. "asinh" takes asinh(x / s), with s
+# the training set's standard deviation: linear for faint voxels and logarithmic for bright ones, so the brightest
+# voxels (often hundreds of s) don't dominate the network's input.
+input_scaling = "linear"
 
 # Output head, see NeuralNetwork in unet3d_resblock.py. Both conv heads predict each pixel from
 # its neighborhood (needed for 128x128/512x512 images):

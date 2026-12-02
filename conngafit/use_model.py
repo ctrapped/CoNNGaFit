@@ -9,9 +9,8 @@ import h5py
 import numpy as np
 import torch
 from matplotlib import pyplot as plt
-from torchvision.transforms import Compose, Normalize, ToTensor
 
-from conngafit.datasets import TARGET_SETTINGS, CoNNGaFitImageInferenceDataset, ring_radii
+from conngafit.datasets import TARGET_SETTINGS, CoNNGaFitImageInferenceDataset, image_transform, ring_radii
 from conngafit.networks import DIFFUSION_NETWORKS, build_model
 from conngafit.plotting import make_image
 
@@ -67,11 +66,12 @@ def predict(model, metadata, image_paths, save_latent_images=False, return_std=F
     if return_samples and metadata["network"] not in DIFFUSION_NETWORKS:
         raise ValueError("return_samples needs a ddpm network")
     image_mean, image_stdv = metadata["image_stats"]  # Normalized like the training images
+    input_asinh_scale = metadata.get("input_asinh_scale")  # Only with input_scaling = "asinh"
     # One offset and scale per target, shaped to broadcast over each target's map (or radial curve)
     stats_shape = (-1, 1) if "radial_bins" in metadata else (-1, 1, 1)
     label_offset, label_scale = (np.reshape(stats, stats_shape) for stats in metadata["label_stats"])
     dataset = CoNNGaFitImageInferenceDataset(
-        image_paths, transform=Compose([ToTensor(), Normalize(image_mean, image_stdv)])
+        image_paths, transform=image_transform(image_mean, image_stdv, input_asinh_scale)
     )
     for name, image in zip(dataset.names, dataset):
         cube = image[None].float().to(device)

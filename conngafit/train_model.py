@@ -20,10 +20,16 @@ import torch
 from torch import nn
 from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 from torch.utils.data import DataLoader
-from torchvision.transforms import Compose, Normalize, ToTensor
 
 from conngafit import plotting
-from conngafit.datasets import TARGET_SETTINGS, CoNNGaFitImageDataset, inclination_folders
+from conngafit.datasets import (
+    INPUT_SCALINGS,
+    TARGET_SETTINGS,
+    AsinhCompress,
+    CoNNGaFitImageDataset,
+    image_transform,
+    inclination_folders,
+)
 from conngafit.models.unet3d_ddpm import GaussianDiffusion
 from conngafit.networks import (
     DIFFUSION_NETWORKS,
@@ -133,6 +139,14 @@ def check_hyperparams(hyperparams):
     optimizer_name = hyperparams.get("optimizer", "adam")
     if optimizer_name not in ("adam", "adamw"):
         raise ValueError(f'hyperparams: optimizer = {optimizer_name!r} should be "adam" or "adamw"')
+    upsample_mode = hyperparams.get("upsample_mode", "interpolation")  # Each network's class sets the default
+    if upsample_mode not in ("conv_transpose", "interpolation"):
+        raise ValueError(
+            f'hyperparams: upsample_mode = {upsample_mode!r} should be "conv_transpose" or "interpolation"'
+        )
+    input_scaling = hyperparams.get("input_scaling", "linear")
+    if input_scaling not in INPUT_SCALINGS:
+        raise ValueError(f'hyperparams: input_scaling = {input_scaling!r} should be "linear" or "asinh"')
 
 
 def check_datasets(datasets):
@@ -414,19 +428,24 @@ def evaluate(
     return mean_loss, mse, accuracy, specific_accuracy
 
 
-def training_statistics(dataset):
+def training_statistics(dataset, asinh_scale=None):
     """One pass over the training files, one cube in memory at a time: the image normalization (the mean and
-    standard deviation of every pixel of every cube) and each file's label, (n_maps, nY, nX) or (n_maps, n_rings)."""
+    standard deviation of every pixel of every cube, after asinh(cube / asinh_scale) if asinh_scale is given) and each
+    file's label, (n_maps, nY, nX) or (n_maps, n_rings)."""
+    compress = None if asinh_scale is None else AsinhCompress(asinh_scale)
     # Every cube has the same size, so the training set's mean (and mean of squares) is the mean of each cube's
     cube_means, cube_mean_squares, labels = [], [], []
     for i in range(len(dataset.img_paths)):
         cube = dataset.image(i)
+        if compress is not None:
+            cube = compress(cube)
         cube_means.append(cube.mean(dtype=np.float64))
         cube_mean_squares.append(np.square(cube, dtype=np.float64).mean())
         labels.append(dataset.label(i))
     training_mean = np.mean(cube_means)
     training_stdv = np.sqrt(np.mean(cube_mean_squares) - training_mean**2)  # var = E[x²] - E[x]²
-    logger.info("Image normalization: mean = %.4g, stdv = %.4g", training_mean, training_stdv)
+    after = "" if asinh_scale is None else f" (after asinh(x / {asinh_scale:.4g}))"
+    logger.info("Image normalization%s: mean = %.4g, stdv = %.4g", after, training_mean, training_stdv)
     return training_mean, training_stdv, labels
 
 
@@ -529,14 +548,18 @@ def save_checkpoint(
     targets,
     radial_bins,
     radial_projection,
+    input_asinh_scale=None,
 ):
     """Save the trained network's weights to model_path + ".pt", and to model_path + ".hdf5" everything needed to
     rebuild and use it (see use_model.load_model): the image normalization (image_stats, its mean and standard
-    deviation), each target's label scaling, every hyperparameter, and the parameter text of both files."""
+    deviation, and input_asinh_scale with input_scaling = "asinh"), each target's label scaling, every
+    hyperparameter, and the parameter text of both files."""
     torch.save(model.state_dict(), model_path + ".pt")
 
     with h5py.File(model_path + ".hdf5", "w") as hf_norm:
         hf_norm.create_dataset("image_stats", data=np.array(image_stats))
+        if input_asinh_scale is not None:  # image_stats are then of asinh(cube / input_asinh_scale)
+            hf_norm.create_dataset("input_asinh_scale", data=input_asinh_scale)
         hf_norm.create_dataset(
             "label_stats", data=np.stack([label_offset.ravel(), label_scale.ravel()])
         )  # (2, n_maps): physical label = scaled label * label_scale + label_offset, for each target
@@ -624,6 +647,7 @@ def train(
     ema_decay = hyperparams.get("ema_decay", 0.999)  # 0 uses the raw weights
     max_grad_norm = hyperparams["max_grad_norm"]  # 0: no gradient clipping
     optimizer_name = hyperparams.get("optimizer", "adam")
+    input_scaling = hyperparams.get("input_scaling", "linear")
 
     # One target name, or a list of them: the network predicts a map (or radial curve) of each
     targets = [datasets["target"]] if isinstance(datasets["target"], str) else datasets["target"]
@@ -660,6 +684,11 @@ def train(
     )
     training_data = CoNNGaFitImageDataset(training_sources, targets, augment=augment_training, **dataset_settings)
     training_mean, training_stdv, labels = training_statistics(training_data)
+    input_asinh_scale = None
+    if input_scaling == "asinh":
+        # Linear below the training set's standard deviation and logarithmic above it; then normalize what that gives
+        input_asinh_scale = training_stdv
+        training_mean, training_stdv, _ = training_statistics(training_data, input_asinh_scale)
     label_offset, label_scale, accuracy_tolerance = calc_label_scaling(labels, label_scaling, targets)
 
     scale_labels = partial(scale_label, label_offset=label_offset, label_scale=label_scale)
@@ -670,15 +699,15 @@ def train(
         """
         return a * label_scale + label_offset
 
-    image_transform = Compose([ToTensor(), Normalize(training_mean, training_stdv)])
-    training_data.transform = image_transform
+    transform = image_transform(training_mean, training_stdv, input_asinh_scale)
+    training_data.transform = transform
     training_data.target_transform = scale_labels
     validation_data = CoNNGaFitImageDataset(
-        validation_sources, targets, transform=image_transform, target_transform=scale_labels, **dataset_settings
+        validation_sources, targets, transform=transform, target_transform=scale_labels, **dataset_settings
     )
     # Loaded before training, so a mistake in the testing sources is found right away
     test_data = CoNNGaFitImageDataset(
-        testing_sources, targets, transform=image_transform, target_transform=scale_labels, **dataset_settings
+        testing_sources, targets, transform=transform, target_transform=scale_labels, **dataset_settings
     )
     if num_workers is None:
         num_workers = default_num_workers()
@@ -838,6 +867,7 @@ def train(
         targets=targets,
         radial_bins=radial_bins,
         radial_projection=radial_projection,
+        input_asinh_scale=input_asinh_scale,
     )
 
     testing_names = test_data.names
