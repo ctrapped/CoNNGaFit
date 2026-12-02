@@ -33,7 +33,8 @@ class SpectralResNet2d(nn.Module):
                    per-pixel attention pool over it -> (C_enc, nX, nY)
       input_conv - 3x3 Conv2d to n_filt0 channels
       unet       - UNet(n_dims=2) with n_stages stages
-      head       - MapHead2d: n_head_blocks 2-d residual blocks, dropout and a 3x3 conv
+      head       - MapHead2d: n_head_blocks 2-d residual blocks, dropout and a 3x3 conv that starts at zero, so the
+                   network starts by predicting a mean of 0 (and a log-variance of 0)
 
     Parameters:
         input_shape: (nSpec, nX, nY) of the cube; nX and nY must allow n_stages - 1 halvings.
@@ -104,6 +105,7 @@ class SpectralResNet2d(nn.Module):
             activation=activation,
             architecture=block_architecture,
             dropout_rate=head_dropout_rate,
+            zero_init_output=True,
         )
         self.out_activation = output_activation()
 

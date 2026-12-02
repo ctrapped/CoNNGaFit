@@ -106,6 +106,10 @@ All notable changes to this project are documented here. The format follows
   `tests/integration/test_pipeline_ddpm.py` (the DDPM's training and inference pipeline).
 
 ### Changed
+- The `resblock_2d` network's output conv starts at zero, as the DDPM's does, so an untrained network predicts a mean
+  and log-variance of 0 everywhere, whatever its input. Before, a random output conv could start it at very large
+  values (and, with `predict_variance`, very small variances), with huge first gradients. Models saved before load
+  and predict unchanged, but the same seed now trains a different network.
 - The DDPM denoisers have `encode(cube)` and `denoise(features, y_t, t)` methods, and `forward` runs both.
   `GaussianDiffusion.sample` encodes each cube once and runs only `denoise` at each reverse step. As a result,
   `ddpm_2d` runs its spectral encoder once per cube instead of n_samples × T times, which makes sampling faster.

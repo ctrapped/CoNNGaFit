@@ -133,8 +133,9 @@ only: no radial curves, no `mass_weight_power`, no `predict_variance`.
 `n_spectral_layers` strided 3-d convs with kernel `(k0, k1, k1)`, each halving the spectral axis and doubling the
 channels, then a `SpectralAttentionPool` over what is left of it. A 3×3 conv brings the features to `n_filt0`
 channels, a 2-d `UNet` of `n_stages` stages refines them at the **full map resolution**, and `MapHead2d` predicts the
-maps. Every layer, the encoder included, uses BatchNorm (no time conditioning). Maps only, with the same
-`predict_variance` and MC dropout as the ResBlock U-Net.
+maps. Its output conv starts at zero, so an untrained network predicts a mean (and log-variance) of 0. Every layer,
+the encoder included, uses BatchNorm (no time conditioning). Maps only, with the same `predict_variance` and MC
+dropout as the ResBlock U-Net.
 
 For a 128³ cube with the config: encoder 128 → 64 → 32 → 16 spectral channels at 128×128, pooled to
 `4 × n_filt0` features per pixel; U-Net stages 0–4 at 128², 64², 32², 16², 8² with `n_filt0`, 2×, 4×, 8×, 16×
