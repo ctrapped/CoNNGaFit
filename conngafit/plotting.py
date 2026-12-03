@@ -581,7 +581,12 @@ def save_test_summary(figure_file, images, names, curves, sigmas, result, target
 # so their errors are predicted - true
 LOG_MAP_TARGETS = {"mass", "rotational_momentum"}
 # Signed map targets whose inflows and outflows are told apart by color: plotted in a diverging colormap centered on 0
-DIVERGING_MAP_TARGETS = {"radial_momentum", "cylindrical_radial_momentum"}
+DIVERGING_MAP_TARGETS = {
+    "radial_velocity",
+    "cylindrical_radial_velocity",
+    "radial_momentum",
+    "cylindrical_radial_momentum",
+}
 
 
 def _ring_curve(ring, n_rings, target, values, mass, sigma=None):

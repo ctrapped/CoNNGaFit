@@ -118,9 +118,9 @@ All notable changes to this project are documented here. The format follows
   `tests/integration/test_pipeline_ddpm.py` (the DDPM's training and inference pipeline).
 
 ### Changed
-- `plotting.save_test_map_summary` draws the true and predicted maps of signed momentum targets (`radial_momentum`,
-  `cylindrical_radial_momentum`; `plotting.DIVERGING_MAP_TARGETS`) in "seismic" on a scale symmetric about 0, so
-  white is no flow and red and blue tell outflow from inflow.
+- `plotting.save_test_map_summary` draws the true and predicted maps of signed radial targets (`radial_velocity`,
+  `cylindrical_radial_velocity`, `radial_momentum`, `cylindrical_radial_momentum`; `plotting.DIVERGING_MAP_TARGETS`)
+  in "seismic" on a scale symmetric about 0, so white is no flow and red and blue tell outflow from inflow.
 - The accuracy during training is scored in physical units, within 0.1 label standard deviations of each label.
   It is unchanged for the linear label scalings. `train_model.calc_label_scaling` returns a `datasets.LabelScaling`
   and that tolerance, `save_checkpoint` and `save_batch_outputs` take a `label_scaling`, and `scale_label` is
