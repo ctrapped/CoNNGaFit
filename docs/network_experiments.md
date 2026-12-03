@@ -103,7 +103,7 @@ only: no radial curves, no `mass_weight_power`, no `predict_variance`.
 | `schedule` | `"cosine"` (config), `"linear"` | Noise schedule | Cosine destroys signal more gradually; better for small, low-resolution maps |
 | `n_samples` | int (config: 30) | Posterior draws per prediction | Cost ∝ n_samples. More draws give a less noisy mean and σ |
 | `label_scaling` | `"symmetric"` / `"one-sided"` / `"asinh"` | Must map labels to [−1, 1] to match the noise; predicted clean maps are clipped to [−1, 1] | `"none"` turns clipping off. With `"asinh"`, each sample is converted to physical units before the mean and σ are taken |
-| `predict_every` | int (config: 500) | How often training predicts (scores accuracy and MSE) | Each prediction costs `n_samples × n_timesteps` denoiser passes per cube |
+| `predict_every` | int (config: 500) | How often training predicts the validation set (scores accuracy and MSE); the training set is never predicted | Each prediction costs `n_samples × n_timesteps` denoiser passes per cube |
 | `time_encoding_dim` **(main)** | 128 | Width of the sinusoidal timestep encoding | On `main` the learned embedding is as wide as the widest encoder stage |
 | `block_architecture`, `attention_stages` **(main)** | as for resblock | | `hyperparams_ddpm.toml` on `main` sets `attention_stages = [2]` |
 | `n_stages` | int ≥ 2 (default 4) | Denoiser depth | |
