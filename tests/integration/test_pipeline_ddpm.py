@@ -53,6 +53,16 @@ def test_training_writes_valid_checkpoint(trained):
             assert len(hf[history][()]) == SMALL_HYPERPARAMS["epochs"], history  # one value per epoch
             assert np.isfinite(hf[history][()]).all(), history  # every denoising loss is finite
         assert np.isfinite(hf["final_test_loss"][()]) and np.isfinite(hf["final_test_mse"][()])  # and the test's
+        # the training set is never sampled (too slow), only the validation set, on the predicted epochs
+        assert np.isnan(hf["training_mses"][()]).all()
+        assert (np.isfinite(hf["validation_mses"][()]) == PREDICTED_EPOCHS).all()
+
+
+def test_training_set_is_not_sampled(trained):
+    name, _, run_dir = trained
+    images = run_dir / "diag" / "images"
+    assert not list(images.glob(f"{name}_training_*"))  # no training snapshots
+    assert list(images.glob(f"{name}_validation_*"))  # but the validation set's, as usual
 
 
 def test_saved_prediction_has_posterior_mean_and_std(trained):

@@ -533,17 +533,21 @@ def save_test_summary(figure_file, images, names, curves, sigmas, result, target
         ax_check.set(xlabel="(predicted − true) / predicted 1σ", ylabel="Density", title="Uncertainty check")
         ax_check.legend(fontsize=8, loc="upper right")
 
-    # Training histories; the MSE of the mean is NaN on epochs whose predictions weren't scored. Axes limited to the
-    # typical values (see set_history_limits)
+    # Training histories; the MSE of the mean is NaN on epochs whose predictions weren't scored (and every epoch for
+    # the DDPM's training set), so each history is drawn on its own scored epochs. Axes limited to the typical values
+    # (see set_history_limits)
     for ax, training, validation, title in (
         (ax_mse, result.training_mses, result.validation_mses, "MSE of the mean (scaled labels)"),
         (ax_loss, result.training_losses, result.validation_losses, "Loss (training objective)"),
     ):
         epochs = np.arange(1, len(training) + 1)
-        evaluated = np.isfinite(training) & np.isfinite(validation)
-        ax.plot(epochs[evaluated], training[evaluated], label="Training")
-        ax.plot(epochs[evaluated], validation[evaluated], label="Validation")
-        set_history_limits(ax, training[evaluated], validation[evaluated])
+        for history, history_label in ((training, "Training"), (validation, "Validation")):
+            scored = np.isfinite(history)
+            if scored.any():
+                ax.plot(epochs[scored], history[scored], label=history_label)
+            else:  # Keep the colors (and legend) matched to the other panels
+                ax.plot([], [], label=f"{history_label} (not predicted)")
+        set_history_limits(ax, training, validation)
         ax.set(xlabel="Epoch", ylabel=title, title=title)
         ax.legend(fontsize=8, loc="upper left")
 

@@ -134,10 +134,16 @@ def plot_history(ax, training, validation, title, ylabel, yscale):
     skipped. The y axis is limited to the typical values, so a large first epoch or a spike doesn't flatten the curve
     (see conngafit.plotting.set_history_limits)."""
     epochs = np.arange(1, len(training) + 1)
-    evaluated = np.isfinite(training)
-    ax.plot(epochs[evaluated], training[evaluated], marker="o", ms=ms, label="Training")
-    ax.plot(epochs[evaluated], validation[evaluated], marker="o", ms=ms, label="Validation")
-    set_history_limits(ax, training[evaluated], validation[evaluated], yscale=yscale)
+    for history, label in ((training, "Training"), (validation, "Validation")):
+        scored = np.isfinite(history)  # The DDPMs don't predict the training set: its MSE is NaN every epoch
+        ax.plot(
+            epochs[scored],
+            history[scored],
+            marker="o",
+            ms=ms,
+            label=label if scored.any() else f"{label} (not predicted)",
+        )
+    set_history_limits(ax, training, validation, yscale=yscale)
     ax.set(xlabel="Epoch", ylabel=ylabel, title=title)
     ax.legend()
 

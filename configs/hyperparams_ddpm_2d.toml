@@ -61,8 +61,8 @@ schedule = "cosine"  # Noise schedule: "cosine" or "linear"
 # Each sample map is inferred by taking n_timesteps passes of the denoiser.
 n_samples = 30
 
-# Predict (and so score the accuracy and MSE of) the training and validation sets every
-# predict_every epochs, and on the final epoch; the loss is computed every epoch.
+# Predict (and so score the accuracy and MSE of) the validation set every predict_every epochs, and on the
+# final epoch; the loss is computed every epoch. The training set is never predicted, as that is too slow.
 # Each prediction costs n_samples * n_timesteps denoiser passes per cube (very expensive)..
 # Set it to epochs or more to predict on the final epoch only
 predict_every = 500

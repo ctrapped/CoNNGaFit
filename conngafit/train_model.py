@@ -166,7 +166,8 @@ def check_datasets(datasets):
 @dataclass
 class TrainingResult:
     """What train() returns: the trained network's path (without .pt/.hdf5), each epoch's losses (the training
-    objective), MSEs of the predicted mean and validation accuracies (NaN on epochs between predict_every), each
+    objective), MSEs of the predicted mean and validation accuracies (NaN on epochs between predict_every; the
+    training MSE is always NaN for the DDPMs, which don't predict the training set), each
     validation sample's accuracy every epoch, (n_validation, epochs), and the test set's final loss, MSE, accuracy and
     accuracy of each sample."""
 
@@ -834,6 +835,9 @@ def train(
         make_comp_plot = compare_every > 0 and (t + 1) % compare_every == 0
         # The ddpm doesn't predict every epoch: sampling is slow. Snapshots need the epoch's predictions
         predict = final or make_comp_plot or (t + 1) % predict_every == 0
+        # Nor does it predict the training set: every cube costs n_samples * n_timesteps denoiser passes, so its
+        # training MSE is NaN and it saves no training snapshots. The validation and test sets are predicted as usual
+        predict_training = predict and network not in DIFFUSION_NETWORKS
         save_training = save_validation = None
         validation_outputs = []  # The final epoch's validation predictions and labels, for the correlation plots
         if final and save_diagnostics:  # Save every sample's prediction/label snapshot of the final epoch
@@ -871,7 +875,15 @@ def train(
                 **output_settings,
             )
         training_losses[t], training_mses[t] = train_loop(
-            model, train_dataloader, optimizer, device, predict, ema_model, max_grad_norm, n_samples, save_training
+            model,
+            train_dataloader,
+            optimizer,
+            device,
+            predict_training,
+            ema_model,
+            max_grad_norm,
+            n_samples,
+            save_training if predict_training else None,
         )
         validation_losses[t], validation_mses[t], validation_accuracies[t], specific_accuracies[:, t] = evaluate(
             eval_model,
