@@ -170,6 +170,8 @@ def build_model(network, input_shape, hyperparams, output_shape=None, n_maps=1):
         n_timesteps=hyperparams["n_timesteps"],
         schedule=hyperparams["schedule"],
         clip_range=None if hyperparams["label_scaling"] == "none" else (-1.0, 1.0),
+        # Through asinh's exponential inverse, a mean of the samples is dominated by the few in the tails
+        summary="median" if hyperparams["label_scaling"] == "asinh" else "mean",
     )
 
 

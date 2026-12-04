@@ -5,7 +5,7 @@ import pytest
 import torch
 
 from conngafit.datasets import AsinhCompress, LabelScaling, image_transform
-from conngafit.train_model import ACCURACY_TOLERANCE, calc_label_scaling
+from conngafit.train_model import ACCURACY_TOLERANCE, ASINH_SCALE_PERCENTILE, calc_label_scaling
 
 SCALE = 4.0
 
@@ -78,9 +78,10 @@ def test_asinh_sigma_to_physical_keeps_the_interval_width():
     assert physical_sigma[1] > physical_sigma[0] and physical_sigma[1] == pytest.approx(physical_sigma[2])
 
 
-def test_asinh_scale_is_the_median_nonzero_label():
+def test_asinh_scale_is_a_high_percentile_of_the_nonzero_labels():
     labels = [np.array([[[0.0, 0.0, 0.0, -2.0], [0.0, 4.0, -8.0, 0.0]]])]  # mostly empty pixels
     scaling, _ = calc_label_scaling(labels, "asinh", ["radial_velocity"])
-    assert scaling.asinh_scale.ravel() == pytest.approx([4.0])  # the zeros don't pull it to 0
+    # the 90th percentile of |label| over the nonzero labels, 2, 4 and 8: the zeros don't pull it down
+    assert scaling.asinh_scale.ravel() == pytest.approx([np.percentile([2.0, 4.0, 8.0], ASINH_SCALE_PERCENTILE)])
     with pytest.raises(ValueError, match="all 0"):
         calc_label_scaling([np.zeros((1, 2, 4))], "asinh", ["radial_velocity"])

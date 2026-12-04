@@ -102,7 +102,7 @@ only: no radial curves, no `mass_weight_power`, no `predict_variance`.
 | `n_timesteps` | int (config: 1000) | Diffusion steps T | Prediction cost ∝ T. A checkpoint only loads with the same T and schedule |
 | `schedule` | `"cosine"` (config), `"linear"` | Noise schedule | Cosine destroys signal more gradually; better for small, low-resolution maps |
 | `n_samples` | int (config: 30) | Posterior draws per prediction | Cost ∝ n_samples. More draws give a less noisy mean and σ |
-| `label_scaling` | `"symmetric"` / `"one-sided"` / `"asinh"` | Must map labels to [−1, 1] to match the noise; predicted clean maps are clipped to [−1, 1] | `"none"` turns clipping off. With `"asinh"`, each sample is converted to physical units before the mean and σ are taken |
+| `label_scaling` | `"symmetric"` / `"one-sided"` / `"asinh"` | Must map labels to [−1, 1] to match the noise; predicted clean maps are clipped to [−1, 1] | `"none"` turns clipping off. With `"asinh"`, each pixel's prediction is the median of its samples and its σ half their 15.9th–84.1st percentile width: through asinh's exponential inverse, a mean and standard deviation are dominated by the few samples in the tails |
 | `predict_every` | int (config: 500) | How often training predicts the validation set (scores accuracy and MSE); the training set is never predicted | Each prediction costs `n_samples × n_timesteps` denoiser passes per cube |
 | `time_encoding_dim` **(main)** | 128 | Width of the sinusoidal timestep encoding | On `main` the learned embedding is as wide as the widest encoder stage |
 | `block_architecture`, `attention_stages` **(main)** | as for resblock | | `hyperparams_ddpm.toml` on `main` sets `attention_stages = [2]` |
@@ -243,7 +243,7 @@ To experiment with it: add a `"dilated"` entry to `HYPERPARAM_KEYS` and `build_m
 | `max_grad_norm` | 0 = off | Set to ~2–3× the typical norm in the log, so only spikes are clipped. Check `clipped in N of M batches` |
 | `epochs` | | The final epoch's EMA weights are saved (no best-epoch checkpoint) |
 | `predict_every` | ≥ 1 | Only affects how often accuracy/MSE are scored (and cost) |
-| `label_scaling` | `"none"`, `"symmetric"` (÷ max\|label\|), `"one-sided"` (min/max → [−1, 1]), `"asinh"` (asinh(label / s) ÷ its max, s = median nonzero \|label\|) | Symmetric for signed targets (radial momentum); one-sided for rotational velocity; asinh for heavy-tailed targets (radial velocity, mass flux) whose extremes would squeeze the bulk toward 0. With asinh, a predicted 1σ is half the width of the ±1σ interval in physical units, which is asymmetric |
+| `label_scaling` | `"none"`, `"symmetric"` (÷ max\|label\|), `"one-sided"` (min/max → [−1, 1]), `"asinh"` (asinh(label / s) ÷ its max, s = 90th percentile of the nonzero \|label\|) | Symmetric for signed targets (radial momentum); one-sided for rotational velocity; asinh for heavy-tailed targets (radial velocity, mass flux) whose extremes would squeeze the bulk toward 0. With asinh, a predicted 1σ is half the width of the ±1σ interval in physical units, which is asymmetric |
 | `seed` | int | Weight init, dropout and batch order. Vary it to measure run-to-run scatter before trusting small differences |
 
 ### `train()` arguments / script flags

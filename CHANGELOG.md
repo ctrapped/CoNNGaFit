@@ -6,12 +6,14 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
-- `label_scaling = "asinh"`: each target's labels become asinh(label / s), with s the median of the nonzero |label|,
-  divided by their max |.|, to [-1, 1]. Labels near s stay linear and the extremes are compressed, so a few fast
-  outflows don't squeeze most of a radial velocity or mass flux map toward 0. The checkpoint records s as
+- `label_scaling = "asinh"`: each target's labels become asinh(label / s), with s the 90th percentile of the nonzero
+  |label|, divided by their max |.|, to [-1, 1]. Labels up to about s stay linear and the extremes are compressed, so
+  a few fast outflows don't squeeze most of a radial velocity or mass flux map toward 0. The checkpoint records s as
   `label_asinh_scale`. A predicted 1σ is converted to physical units as half the width of its ±1σ interval, which
-  the asinh makes asymmetric. `use_model.predict` converts each DDPM sample to physical units before taking the
-  posterior mean and spread. `datasets.LabelScaling` does every conversion between physical and scaled labels.
+  the asinh makes asymmetric. With asinh labels the DDPM summarizes its samples by their median and half their
+  15.9th–84.1st percentile width (`GaussianDiffusion(summary="median")`, `unet3d_ddpm.summarize_samples`): through
+  asinh's exponential inverse, their mean and standard deviation are dominated by the few samples in the tails.
+  `datasets.LabelScaling` does every conversion between physical and scaled labels.
 - Two optional hyperparameters for every network. `upsample_mode` (`"conv_transpose"` or `"interpolation"`) sets
   how the U-Net's decoder upsamples, which was a constructor argument only; each network keeps its default.
   `input_scaling = "asinh"` takes asinh(x / s) of every voxel before normalizing, with s the training set's standard

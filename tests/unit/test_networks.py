@@ -78,6 +78,14 @@ def test_every_network_accepts_asinh_label_scaling(path):
         check_hyperparams({**tomllib.load(f), "label_scaling": "asinh"})
 
 
+@pytest.mark.parametrize(("label_scaling", "summary"), [("symmetric", "mean"), ("asinh", "median")])
+@pytest.mark.parametrize("network", ["ddpm", "ddpm_2d"])
+def test_ddpm_summarizes_asinh_samples_by_their_median(network, label_scaling, summary):
+    with open(CONFIG_DIR / f"hyperparams_{network}.toml", "rb") as f:
+        hyperparams = {**tomllib.load(f), **SMALL_HYPERPARAMS, "label_scaling": label_scaling}
+    assert build_model(network, BUILD_SHAPE, hyperparams).summary == summary
+
+
 def test_ddpm_rejects_radial_curves():
     with open(CONFIG_DIR / "hyperparams_ddpm.toml", "rb") as f:
         hyperparams = {**tomllib.load(f), **SMALL_HYPERPARAMS}

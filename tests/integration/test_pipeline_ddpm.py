@@ -11,6 +11,7 @@ import pytest
 import torch
 from conftest import CONFIG_DIR, IMAGE, IMAGE_SHAPE, TARGET, expected_shape, saved_test_outputs
 
+from conngafit.models.unet3d_ddpm import ONE_SIGMA_QUANTILES
 from conngafit.use_model import load_model, predict, run_inferences
 
 # (run name, targets, label_scaling): one target, two the demo images carry, predicted together, and one target with
@@ -90,6 +91,24 @@ def test_checkpoint_returns_joint_posterior_samples(trained):
     # n_samples maps of every target, in physical units
     assert samples.shape == (SMALL_HYPERPARAMS["n_samples"], *expected_shape(n_maps=len(targets)))
     assert np.isfinite(samples).all()
+
+
+def test_checkpoint_summarizes_the_samples_it_draws(trained):
+    """predict's map and 1-sigma summarize the posterior samples it draws in physical units: their mean and standard
+    deviation, or with asinh labels their median and half 15.9th-84.1st percentile width."""
+    name, targets, run_dir = trained
+    model, metadata = load_model(str(run_dir / "nets" / name))
+    torch.manual_seed(0)
+    [(_, samples)] = predict(model, metadata, [str(IMAGE)], return_samples=True)
+    torch.manual_seed(0)  # the same draws again
+    [(_, center, spread)] = predict(model, metadata, [str(IMAGE)], return_std=True)
+    if metadata["label_scaling"] == "asinh":
+        low, high = np.quantile(samples, ONE_SIGMA_QUANTILES, axis=0)
+        expected_center, expected_spread = np.median(samples, axis=0), (high - low) / 2
+    else:
+        expected_center, expected_spread = samples.mean(axis=0), samples.std(axis=0, ddof=1)
+    np.testing.assert_allclose(center, expected_center, rtol=1e-5, atol=1e-6 * np.abs(samples).max())
+    np.testing.assert_allclose(spread, expected_spread, rtol=1e-5, atol=1e-6 * np.abs(samples).max())
 
 
 def test_run_inferences_writes_mean_and_std_map(trained):
