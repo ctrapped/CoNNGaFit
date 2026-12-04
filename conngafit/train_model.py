@@ -57,6 +57,8 @@ DATASET_KEYS = {
 OPTIONAL_DATASET_KEYS = {"data_dir", "suffix"}
 # Predictions within this many standard deviations of their target's training labels count as accurate
 ACCURACY_TOLERANCE = 0.1
+# label_scaling = "asinh" stays linear up to this percentile of the nonzero |label|
+ASINH_SCALE_PERCENTILE = 90
 
 
 def check_keys(params, keys, optional_keys, name):
@@ -475,8 +477,11 @@ def calc_label_scaling(labels, label_scaling, targets):
       "one-sided" - map [min(label), max(label)] to [-1, 1] (e.g. rotational velocity)
       "asinh"     - asinh(label / s), then divided by its max(|.|), to [-1, 1]: linear for |label| << s and
                     logarithmic above, so a few extreme values don't squeeze the rest toward 0 (e.g. radial velocity
-                    or mass flux, with outflows far faster than most of the gas). s is the median of the nonzero
-                    |label|, a typical value that the extremes (which inflate the standard deviation) don't move
+                    or mass flux, with outflows far faster than most of the gas). s is the ASINH_SCALE_PERCENTILE
+                    (90th) percentile of the nonzero |label|: the extremes, which inflate the standard deviation,
+                    don't move it, and the many faint pixels that set the median don't make it so small that the
+                    compression is extreme. The larger max|label| / s, the more a small error in the scaled units is
+                    magnified in physical units, which matters most for the DDPM's samples
     Also gives an accuracy tolerance, in physical units: ACCURACY_TOLERANCE label standard deviations.
 
     Returns (datasets.LabelScaling, accuracy_tolerance), each target's statistics shaped to broadcast over its map or
@@ -499,7 +504,7 @@ def calc_label_scaling(labels, label_scaling, targets):
         if not all(len(values) for values in nonzero):
             zero = [target for target, values in zip(targets, nonzero) if not len(values)]
             raise ValueError(f"label_scaling = 'asinh' needs {zero} training labels that aren't all 0")
-        asinh_scale = np.array([[np.median(values)] for values in nonzero])
+        asinh_scale = np.array([[np.percentile(values, ASINH_SCALE_PERCENTILE)] for values in nonzero])
         label_scale = np.max(np.abs(np.arcsinh(all_labels / asinh_scale)), axis=1, keepdims=True)
     if label_scaling != "none":
         for m, target in enumerate(targets):

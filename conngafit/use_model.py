@@ -17,6 +17,7 @@ from conngafit.datasets import (
     image_transform,
     ring_radii,
 )
+from conngafit.models.unet3d_ddpm import summarize_samples
 from conngafit.networks import DIFFUSION_NETWORKS, build_model
 from conngafit.plotting import make_image
 
@@ -92,13 +93,14 @@ def predict(model, metadata, image_paths, save_latent_images=False, return_std=F
                 output = model(cube, save_latent_images)
                 mean, logvar = output if model.predict_variance else (output, None)
         if metadata["network"] in DIFFUSION_NETWORKS:
-            # Each posterior sample in physical units, then their mean and spread, so these describe the posterior in
-            # physical units whatever the label scaling
+            # Each posterior sample in physical units, then their center and spread (see summarize_samples): their
+            # mean and standard deviation, or, with label_scaling = "asinh", their median and half 15.9th-84.1st
+            # percentile width, which a few samples in the tails of asinh's exponential inverse don't dominate
             samples = label_scaling.to_physical(samples.cpu().numpy())
             if return_samples:
                 yield name, samples
                 continue
-            pred, std = samples.mean(axis=0), samples.std(axis=0, ddof=1)  # The unbiased (n_samples - 1) spread
+            pred, std = (t.numpy() for t in summarize_samples(torch.from_numpy(samples), model.summary))
         else:
             scaled = mean.cpu().numpy()[0]
             pred = label_scaling.to_physical(scaled)  # Back to physical units

@@ -210,6 +210,37 @@ class DenoisingUNet3d(nn.Module):
 
 
 #### Diffusion process ####
+# The quantiles of a Gaussian at -1 and +1 sigma: half the width between them is the 1-sigma of a Gaussian
+ONE_SIGMA_QUANTILES = (0.15865525393145707, 0.8413447460685429)
+SAMPLE_SUMMARIES = ("mean", "median")
+
+
+def sample_quantiles(samples, quantiles):
+    """The quantiles of samples along their first axis, interpolating linearly between order statistics as
+    torch.quantile and numpy.quantile do, but by sorting, which has no limit on the size of samples."""
+    ordered = samples.sort(dim=0).values
+    positions = [q * (len(ordered) - 1) for q in quantiles]
+    lower = [math.floor(p) for p in positions]
+    upper = [min(i + 1, len(ordered) - 1) for i in lower]
+    return [ordered[i] + (p - i) * (ordered[j] - ordered[i]) for p, i, j in zip(positions, lower, upper)]
+
+
+def summarize_samples(samples, summary="mean"):
+    """The center and 1-sigma spread of posterior samples along their first axis.
+    "mean"   - their mean and (unbiased) standard deviation.
+    "median" - their median and half the width between their 15.9th and 84.1st percentiles, which are a Gaussian's
+               ±1 sigma. A few stray samples don't move either, and both keep their meaning through a monotone
+               conversion of the samples, such as an asinh label scaling: each is a sample (or lies between the two
+               nearest samples), and converting the samples keeps their order."""
+    if summary == "mean":
+        std, mean = torch.std_mean(samples, dim=0)  # std uses the unbiased (n_samples - 1) estimator
+        return mean, std
+    if summary == "median":
+        low, median, high = sample_quantiles(samples, (ONE_SIGMA_QUANTILES[0], 0.5, ONE_SIGMA_QUANTILES[1]))
+        return median, (high - low) / 2
+    raise ValueError(f"unknown summary {summary!r}; use one of {SAMPLE_SUMMARIES}")
+
+
 class GaussianDiffusion(nn.Module):
     """Forward noising, training objective, and reverse sampling for a conditional DDPM.
 
@@ -225,6 +256,8 @@ class GaussianDiffusion(nn.Module):
         schedule: 'cosine' or 'linear' (see make_beta_schedule).
         clip_range: bounds for the predicted clean map during sampling (labels normalized with
             'symmetric' lie in [-1, 1]); None disables clipping.
+        summary: how predict_with_uncertainty summarizes the samples, "mean" or "median" (see summarize_samples).
+            "median" is for labels scaled nonlinearly, where a mean is dominated by the few samples in the tails.
 
     alpha_bar is a buffer saved in state_dict, so a checkpoint only loads into a model built with the
     same schedule and n_timesteps (a different n_timesteps raises a size mismatch on load).
@@ -236,9 +269,13 @@ class GaussianDiffusion(nn.Module):
         n_timesteps=1000,
         schedule="cosine",
         clip_range=(-1.0, 1.0),
+        summary="mean",
     ):
         super().__init__()
+        if summary not in SAMPLE_SUMMARIES:
+            raise ValueError(f"unknown summary {summary!r}; use one of {SAMPLE_SUMMARIES}")
         self.denoiser = denoiser
+        self.summary = summary
         self.n_timesteps = n_timesteps
         self.schedule = schedule
         self.output_shape = tuple(denoiser.output_shape)
@@ -339,8 +376,7 @@ class GaussianDiffusion(nn.Module):
         return y
 
     def predict_with_uncertainty(self, cube, n_samples=30, **sample_kw):
-        """Posterior mean and standard deviation per pixel of each map from n_samples draws. sample_kw goes to
-        sample()."""
-        samples = self.sample(cube, n_samples=n_samples, **sample_kw)
-        std, mean = torch.std_mean(samples, dim=0)  # std uses the unbiased (n_samples - 1) estimator
-        return mean, std
+        """The center and 1-sigma spread per pixel of each map's posterior from n_samples draws: their mean and
+        standard deviation, or their median and half 15.9th-84.1st percentile width with summary = "median". sample_kw
+        goes to sample()."""
+        return summarize_samples(self.sample(cube, n_samples=n_samples, **sample_kw), self.summary)
