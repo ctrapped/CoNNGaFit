@@ -79,6 +79,10 @@ predict_variance = false
 # predict_every epochs, and on the final epoch; the loss is computed every epoch.
 predict_every = 1
 
+# Optional (default 5): also save the network every checkpoint_every epochs, to <run-name>_Epoch<N> beside the final
+# network, so a run stopped early (e.g. by its time limit) leaves a usable network; 0 saves only at the end.
+checkpoint_every = 5
+
 # Random seed for weight initialization, dropout and the order of training batches. Runs with the same
 # seed, data and hyperparameters on the same machine give the same network.
 seed = 0

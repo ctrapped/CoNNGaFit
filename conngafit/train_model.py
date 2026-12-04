@@ -57,6 +57,8 @@ DATASET_KEYS = {
 OPTIONAL_DATASET_KEYS = {"data_dir", "suffix"}
 # Predictions within this many standard deviations of their target's training labels count as accurate
 ACCURACY_TOLERANCE = 0.1
+# The hyperparameters' checkpoint_every when it isn't set: save the network every this many epochs
+DEFAULT_CHECKPOINT_EVERY = 5
 # label_scaling = "asinh" stays linear up to this percentile of the nonzero |label|
 ASINH_SCALE_PERCENTILE = 90
 
@@ -153,6 +155,9 @@ def check_hyperparams(hyperparams):
     input_scaling = hyperparams.get("input_scaling", "linear")
     if input_scaling not in INPUT_SCALINGS:
         raise ValueError(f'hyperparams: input_scaling = {input_scaling!r} should be "linear" or "asinh"')
+    checkpoint_every = hyperparams.get("checkpoint_every", DEFAULT_CHECKPOINT_EVERY)
+    if not (isinstance(checkpoint_every, int) and not isinstance(checkpoint_every, bool) and checkpoint_every >= 0):
+        raise ValueError(f"hyperparams: checkpoint_every = {checkpoint_every!r} should be an integer of 0 or more")
 
 
 def check_datasets(datasets):
@@ -595,12 +600,13 @@ def save_checkpoint(
     radial_bins,
     radial_projection,
     input_asinh_scale=None,
+    epochs_trained=None,
 ):
     """Save the trained network's weights to model_path + ".pt", and to model_path + ".hdf5" everything needed to
     rebuild and use it (see use_model.load_model): the image normalization (image_stats, its mean and standard
     deviation, and input_asinh_scale with input_scaling = "asinh"), each target's label scaling (label_stats, its
     offset and scale, and label_asinh_scale with label_scaling = "asinh"; see datasets.LabelScaling), every
-    hyperparameter, and the parameter text of both files."""
+    hyperparameter, the parameter text of both files, and epochs_trained if given."""
     torch.save(model.state_dict(), model_path + ".pt")
 
     with h5py.File(model_path + ".hdf5", "w") as hf_norm:
@@ -624,6 +630,8 @@ def save_checkpoint(
         # The full parameter files, so every trained model records exactly what it was trained with
         hf_norm.create_dataset("hyperparams_text", data=hyperparams_text)
         hf_norm.create_dataset("datasets_text", data=datasets_text)
+        if epochs_trained is not None:  # How far training got: less than epochs for a checkpoint saved during it
+            hf_norm.create_dataset("epochs_trained", data=epochs_trained)
 
 
 def save_history(output, result, training_names, validation_names, testing_names):
@@ -697,6 +705,7 @@ def train(
     max_grad_norm = hyperparams["max_grad_norm"]  # 0: no gradient clipping
     optimizer_name = hyperparams.get("optimizer", "adam")
     input_scaling = hyperparams.get("input_scaling", "linear")
+    checkpoint_every = hyperparams.get("checkpoint_every", DEFAULT_CHECKPOINT_EVERY)  # 0: only the final network
 
     # One target name, or a list of them: the network predicts a map (or radial curve) of each
     targets = [datasets["target"]] if isinstance(datasets["target"], str) else datasets["target"]
@@ -833,6 +842,23 @@ def train(
     validation_accuracies = np.zeros((epochs))
     specific_accuracies = np.zeros((len(validation_data), epochs))  # Each validation sample's accuracy, every epoch
 
+    # save_current_checkpoint is called to save network checkpoints during training and the final network.
+    save_current_checkpoint = partial(
+        save_checkpoint,
+        model=eval_model,  # The EMA weights, with the same keys as model
+        image_stats=(training_mean, training_stdv),
+        label_scaling=label_scaler,
+        hyperparams=hyperparams,
+        hyperparams_text=to_toml(hyperparams),  # The full parameters, saved with the model
+        datasets_text=to_toml(datasets),
+        run_name=run_name,
+        input_shape=input_shape,
+        targets=targets,
+        radial_bins=radial_bins,
+        radial_projection=radial_projection,
+        input_asinh_scale=input_asinh_scale,
+    )
+
     # Train
     for t in range(epochs):
         logger.info("Epoch %d/%d", t + 1, epochs)
@@ -906,22 +932,12 @@ def train(
             plotting.save_correlation_plots(
                 validation_outputs, targets, diagnostic_output + "_ValidationCorrelationPlot", t
             )
+        if checkpoint_every and (t + 1) % checkpoint_every == 0 and not final:  # The final network is saved below
+            checkpoint_path = f"{model_output_path}_Epoch{t + 1}"
+            save_current_checkpoint(checkpoint_path, epochs_trained=t + 1)
+            logger.info("Checkpoint after epoch %d: %s", t + 1, checkpoint_path)
 
-    save_checkpoint(
-        model_output_path,
-        eval_model,  # The EMA weights, with the same keys as model
-        image_stats=(training_mean, training_stdv),
-        label_scaling=label_scaler,
-        hyperparams=hyperparams,
-        hyperparams_text=to_toml(hyperparams),  # The full parameters, saved with the model
-        datasets_text=to_toml(datasets),
-        run_name=run_name,
-        input_shape=input_shape,
-        targets=targets,
-        radial_bins=radial_bins,
-        radial_projection=radial_projection,
-        input_asinh_scale=input_asinh_scale,
-    )
+    save_current_checkpoint(model_output_path, epochs_trained=epochs)
 
     testing_names = test_data.names
 

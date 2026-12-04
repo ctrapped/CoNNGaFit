@@ -4,6 +4,7 @@ with predict_variance, their 1-sigma uncertainties) of the expected size, both w
 checkpoint is reloaded by use_model.py. run_inference.py runs the committed demo network."""
 
 import tomllib
+from pathlib import Path
 
 import h5py
 import numpy as np
@@ -22,6 +23,7 @@ from conftest import (
     saved_test_outputs,
 )
 
+from conngafit import train_model
 from conngafit.train_model import train
 from conngafit.use_model import load_model, predict, run_inferences
 
@@ -212,6 +214,53 @@ def test_train_from_python(tmp_path):
     assert sorted(p.name for p in (tmp_path / "diag").rglob("*") if p.is_file()) == ["python_LossesAndAccuracies.hdf5"]
     _, metadata = load_model(result.model_path)  # the checkpoint's generated parameter text loads back
     assert tomllib.loads(metadata["hyperparams_text"]) == hyperparams
+
+
+# (checkpoint_every, the epochs checkpointed before the final network): with the default, 5, none in 3 epochs
+CHECKPOINT_RUNS = [(None, []), (0, []), (1, [1, 2]), (2, [2])]
+
+
+@pytest.mark.parametrize(("checkpoint_every", "checkpointed"), CHECKPOINT_RUNS, ids=str)
+def test_checkpoints_during_training(tmp_path, monkeypatch, checkpoint_every, checkpointed):
+    """Every checkpoint_every epochs the network is saved to <run>_Epoch<N>, each kept, and when training ends to
+    <run>; every save loads as soon as it is written, and records how many epochs it was trained for."""
+    with open(CONFIG_DIR / "hyperparams_resblock.toml", "rb") as f:
+        hyperparams = {**tomllib.load(f), **SMALL_HYPERPARAMS, "output_head": "fc", "epochs": 3, "predict_every": 3}
+    if checkpoint_every is not None:
+        hyperparams["checkpoint_every"] = checkpoint_every
+    galaxy = {GALAXY: SNAPSHOT}
+    datasets = {
+        "target": TARGET,
+        "augment": "none",
+        "inclinations": [INCLINATION],
+        "radial_bins": 0,
+        "radial_projection": "sky",
+        "data_dir": IMAGE.parents[2],
+        "training": galaxy,
+        "validation": galaxy,
+        "testing": galaxy,
+    }
+    saved, save_checkpoint = [], train_model.save_checkpoint
+
+    def recording_save(model_path, *args, **kwargs):
+        save_checkpoint(model_path, *args, **kwargs)
+        _, metadata = load_model(model_path)  # each save is a usable network as soon as it is written
+        saved.append((Path(model_path).name, int(metadata["epochs_trained"])))
+
+    monkeypatch.setattr(train_model, "save_checkpoint", recording_save)
+    result = train(
+        hyperparams,
+        datasets,
+        run_name="ckpt",
+        network_dir=tmp_path / "nets",
+        output_dir=tmp_path / "diag",
+        save_diagnostics=False,
+    )
+    assert saved == [(f"ckpt_Epoch{n}", n) for n in checkpointed] + [("ckpt", 3)]  # the final network last
+    # every checkpoint is kept beside the final network
+    expected = {f"{name}{suffix}" for name, _ in saved for suffix in (".pt", ".hdf5")}
+    assert {p.name for p in (tmp_path / "nets").iterdir()} == expected
+    assert result.model_path == str(tmp_path / "nets" / "ckpt")
 
 
 def test_snapshots_during_training(tmp_path):

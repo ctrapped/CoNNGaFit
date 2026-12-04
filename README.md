@@ -106,6 +106,7 @@ Each path is a VOF output directory, containing one folder per inclination (`i45
 | | `upsample_mode` (optional) | How the U-Net's decoder upsamples: `"conv_transpose"` (a learned stride-2 transposed conv; the default for `resblock` and `resblock_2d`) or `"interpolation"` (interpolation, then a 1×1 conv; the default for the DDPMs), which avoids checkerboard artifacts |
 | | `input_scaling` (optional) | `"linear"` (the default) normalizes each cube as it is; `"asinh"` first takes asinh(x / s), with s the training set's standard deviation, so the brightest voxels don't dominate the input |
 | | `label_scaling` | `"none"`, `"symmetric"` (divide by max \|label\|), `"one-sided"` (map [min, max] to [-1, 1]) or `"asinh"` (asinh(label / s), with s the 90th percentile of the nonzero \|label\|, divided by its max \|.\|: for heavy-tailed targets such as radial velocity, whose few extreme values would squeeze the rest toward 0). The DDPM clips its samples to [-1, 1] unless `"none"`, and with `"asinh"` reports each pixel's median and half 15.9th–84.1st percentile width instead of the mean and standard deviation |
+| | `checkpoint_every` (optional) | Also save the network every `checkpoint_every` epochs (default 5), to `<run-name>_Epoch<N>`, so a run stopped early leaves a usable network; 0 saves only at the end. Each `.hdf5` records `epochs_trained` |
 | | `predict_every` | Predict the training and validation sets, and so score their accuracy and MSE, every `predict_every` epochs and on the final epoch; the loss is computed every epoch. The DDPMs predict only the validation set: sampling the training set would be too slow |
 | | `seed` | Random seed for weight initialization, dropout, batch order and the diffusion noise; the same seed, data and settings on the same machine give the same network |
 | ResBlock (`resblock` and `resblock_2d`) | `output_head` (`resblock` only) | `"conv_halfres"`, `"conv"` or `"fc"` (see the comments in the file) |
@@ -148,6 +149,8 @@ result.validation_losses  # and the other per-epoch losses, MSEs and accuracies
 ```
 NetworkWeights/
   <run-name>.pt       trained weights
+  <run-name>_Epoch<N>.pt, .hdf5
+                      the network after epoch N, every checkpoint_every epochs (default 5)
   <run-name>.hdf5     everything needed to rebuild and use the network: image normalization
                       (image_stats, and input_asinh_scale with input_scaling = "asinh"), label scaling of each target (label_stats), the targets,
                       input_shape, every hyperparameter of its network, and the full text of

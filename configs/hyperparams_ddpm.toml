@@ -57,6 +57,10 @@ n_samples = 30
 # Set it to epochs or more to predict on the final epoch only
 predict_every = 500
 
+# Optional (default 5): also save the network every checkpoint_every epochs, to <run-name>_Epoch<N> beside the final
+# network, so a run stopped early (e.g. by its time limit) leaves a usable network; 0 saves only at the end.
+checkpoint_every = 5
+
 # Label scaling, computed once from every training label and saved with the model.
 # For DDPM scaling must be [-1,1] to match the Gaussian noise distribution.
 # Sampled maps are clipped to [-1, 1] unless "none":

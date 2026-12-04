@@ -29,7 +29,7 @@ SHARED_KEYS = {
     "max_grad_norm",
 }
 # Optional keys every network's hyperparameter file may have
-SHARED_OPTIONAL_KEYS = {"upsample_mode", "input_scaling"}
+SHARED_OPTIONAL_KEYS = {"upsample_mode", "input_scaling", "checkpoint_every"}
 HYPERPARAM_KEYS = {
     "resblock": SHARED_KEYS | {"dropout_rate", "output_head", "predict_variance"},
     "ddpm": SHARED_KEYS | {"n_timesteps", "schedule", "n_samples"},
