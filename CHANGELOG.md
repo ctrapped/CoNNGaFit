@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Checkpoints during training: the optional `checkpoint_every` hyperparameter (default 5; 0 turns it off) also saves
+  the network (its EMA weights and everything `use_model.load_model` needs) every that many epochs, to
+  `<run-name>_Epoch<N>.pt` / `.hdf5` beside the final network, each kept, so a run stopped by its time limit leaves
+  a usable network. Each `.hdf5` records `epochs_trained`. Training can't yet resume from a checkpoint (the
+  optimizer state isn't saved).
 - `label_scaling = "asinh"`: each target's labels become asinh(label / s), with s the 90th percentile of the nonzero
   |label|, divided by their max |.|, to [-1, 1]. Labels up to about s stay linear and the extremes are compressed, so
   a few fast outflows don't squeeze most of a radial velocity or mass flux map toward 0. The checkpoint records s as

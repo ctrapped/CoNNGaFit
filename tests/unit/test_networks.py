@@ -61,7 +61,14 @@ def test_build_model_sets_upsample_mode(path, upsample_mode):
 
 
 @pytest.mark.parametrize(
-    ("key", "value"), [("upsample_mode", "nearest"), ("input_scaling", "log"), ("label_scaling", "log")]
+    ("key", "value"),
+    [
+        ("upsample_mode", "nearest"),
+        ("input_scaling", "log"),
+        ("label_scaling", "log"),
+        ("checkpoint_every", -1),
+        ("checkpoint_every", 2.5),
+    ],
 )
 @pytest.mark.parametrize("path", CONFIG_FILES, ids=lambda path: path.name)
 def test_check_hyperparams_rejects_unknown_options(path, key, value):
