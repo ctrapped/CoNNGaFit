@@ -135,6 +135,11 @@ def check_hyperparams(hyperparams):
             'hyperparams: predict_variance = true needs label_scaling = "symmetric", "one-sided" or "asinh", '
             "since nn.GaussianNLLLoss floors the variance at 1e-6 in the units of the labels it trains on"
         )
+    gaussian_beta = hyperparams.get("gaussian_beta", 0)
+    if isinstance(gaussian_beta, bool) or not (isinstance(gaussian_beta, (int, float)) and 0 <= gaussian_beta <= 1):
+        raise ValueError(f"hyperparams: gaussian_beta = {gaussian_beta!r} should be in [0, 1]")
+    if gaussian_beta > 0 and not predict_variance:
+        raise ValueError(f"hyperparams: gaussian_beta = {gaussian_beta!r} needs predict_variance = true")
     predict_every = hyperparams["predict_every"]
     if not (isinstance(predict_every, int) and predict_every >= 1):
         raise ValueError(f"hyperparams: predict_every = {predict_every!r} should be an integer of 1 or more")
@@ -201,10 +206,20 @@ def weighted_gaussian_nll_loss(pred, y, logvar, w):
     return torch.mean(w * nn.functional.gaussian_nll_loss(pred, y, logvar.exp(), reduction="none"))
 
 
+def weighted_beta_nll_loss(pred, y, logvar, w, beta=0.5):
+    """beta-NLL (Seitzer et al. 2022) of (pred, exp(logvar)), each pixel (or ring) weighted by w: the Gaussian NLL of
+    each value times its predicted variance ** beta, with no gradient through that factor. beta=0 is
+    weighted_gaussian_nll_loss; beta=1 should train similarly to an MSE loss."""
+    var = logvar.exp()
+    nll = nn.functional.gaussian_nll_loss(pred, y, var, reduction="none")
+    return torch.mean(w * var.detach().clamp(min=1e-6) ** beta * nll)
+
+
 def compute_loss(model, x, y, w, t=None, noise=None):
     """The training loss for a batch of cubes x and labels y, each value weighted by w.
 
-    resblock: Gaussian NLL of (mean, exp(logvar)) if the network predicts its variance, otherwise MSE.
+    resblock: Gaussian NLL of (mean, exp(logvar)) if the network predicts its variance (beta-NLL with
+        model.gaussian_beta > 0), otherwise MSE.
     ddpm: MSE between the noise added to y at timesteps t and the network's prediction of it. t and noise are drawn at random
         unless specified.
     """
@@ -215,6 +230,8 @@ def compute_loss(model, x, y, w, t=None, noise=None):
     output = model(x)
     if model.predict_variance:
         pred, logvar = output
+        if model.gaussian_beta > 0:
+            return weighted_beta_nll_loss(pred, y, logvar, w, beta=model.gaussian_beta)
         return weighted_gaussian_nll_loss(pred, y, logvar, w)
     return weighted_mse_loss(output, y, w)
 
@@ -779,7 +796,9 @@ def train(
     if network in DIFFUSION_NETWORKS:
         loss_label = "Denoising MSE"
     else:
-        loss_label = ("Weighted " if mass_weight_power > 0 else "") + ("Gaussian NLL" if predict_variance else "MSE")
+        gaussian_beta = hyperparams.get("gaussian_beta", 0)
+        nll_label = f"β-NLL (β = {gaussian_beta})" if gaussian_beta > 0 else "Gaussian NLL"
+        loss_label = ("Weighted " if mass_weight_power > 0 else "") + (nll_label if predict_variance else "MSE")
 
     # What save_batch_outputs needs to name every output and convert it back to physical units
     output_settings = dict(targets=targets, label_scaling=label_scaler, radial_bins=radial_bins)

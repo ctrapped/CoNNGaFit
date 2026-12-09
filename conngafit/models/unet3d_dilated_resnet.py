@@ -153,6 +153,8 @@ class NeuralNetwork(nn.Module):
             no output_activation applied (it must stay unconstrained for exp() to reach any
             positive variance). With head='conv' the log-variances are n_maps more output
             channels of the head's final conv instead of a second Linear.
+        gaussian_beta: with predict_variance, train_model.compute_loss trains with beta-NLL, each value's Gaussian
+            NLL times its predicted variance ** gaussian_beta (0, the default: plain Gaussian NLL). Unused by forward().
         head: 'fc' (default) - adaptive average pool -> flatten -> fully-connected layers, as
             set by fc_pool_shape/n_fc/n_fc_layers; its output Linear has
             n_filt0 * prod(fc_pool_shape) * n_maps * prod(output_shape) weights, so it grows with the map
@@ -190,6 +192,7 @@ class NeuralNetwork(nn.Module):
         head_activation=None,
         output_activation=nn.Identity,
         predict_variance=False,
+        gaussian_beta=0.0,
         head="fc",
         output_shape=None,
         n_head_blocks=2,
@@ -197,6 +200,7 @@ class NeuralNetwork(nn.Module):
     ):
         super(NeuralNetwork, self).__init__()
         self.predict_variance = predict_variance
+        self.gaussian_beta = gaussian_beta  # Read by train_model.compute_loss
         self.n_maps = n_maps
         if n_blocks < 1:
             raise ValueError("n_blocks must be >= 1")

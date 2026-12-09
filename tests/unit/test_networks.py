@@ -106,6 +106,40 @@ def test_mass_weight_power_is_resblock_only():
     assert "mass_weight_power" not in HYPERPARAM_KEYS["ddpm"] | OPTIONAL_HYPERPARAM_KEYS["ddpm"]
 
 
+RESBLOCK_CONFIG_FILES = [path for path in CONFIG_FILES if path.name.startswith("hyperparams_resblock")]
+
+
+@pytest.mark.parametrize("path", RESBLOCK_CONFIG_FILES, ids=lambda path: path.name)
+def test_build_model_sets_gaussian_beta(path):
+    with open(path, "rb") as f:
+        hyperparams = {**tomllib.load(f), "predict_variance": True, "label_scaling": "symmetric", "gaussian_beta": 0.5}
+    check_hyperparams(hyperparams)  # a valid setting
+    hyperparams.update(SMALL_HYPERPARAMS)
+    assert build_model(hyperparams["network"], BUILD_SHAPE, hyperparams).gaussian_beta == 0.5  # read by compute_loss
+
+
+@pytest.mark.parametrize("gaussian_beta", [-0.5, 1.5, True, "0.5"])
+@pytest.mark.parametrize("path", RESBLOCK_CONFIG_FILES, ids=lambda path: path.name)
+def test_check_hyperparams_rejects_gaussian_beta_outside_0_1(path, gaussian_beta):
+    with open(path, "rb") as f:
+        hyperparams = {**tomllib.load(f), "predict_variance": True, "label_scaling": "symmetric"}
+    with pytest.raises(ValueError, match="gaussian_beta"):
+        check_hyperparams({**hyperparams, "gaussian_beta": gaussian_beta})
+
+
+@pytest.mark.parametrize("path", RESBLOCK_CONFIG_FILES, ids=lambda path: path.name)
+def test_gaussian_beta_needs_predict_variance(path):
+    with open(path, "rb") as f:
+        hyperparams = {**tomllib.load(f), "predict_variance": False, "gaussian_beta": 0.5}
+    with pytest.raises(ValueError, match="predict_variance"):
+        check_hyperparams(hyperparams)
+
+
+def test_gaussian_beta_is_resblock_only():
+    for network in DIFFUSION_NETWORKS:  # the DDPMs train by denoising, with no NLL to weight
+        assert "gaussian_beta" not in HYPERPARAM_KEYS[network] | OPTIONAL_HYPERPARAM_KEYS[network]
+
+
 @pytest.mark.parametrize("path", CONFIG_FILES, ids=lambda path: path.name)
 def test_model_summary_counts_every_parameter(path):
     with open(path, "rb") as f:

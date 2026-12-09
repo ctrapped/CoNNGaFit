@@ -40,6 +40,7 @@ OPTIONAL_HYPERPARAM_KEYS = {
     "resblock": {
         "n_fc",
         "mass_weight_power",
+        "gaussian_beta",
         "optimizer",
         "block_architecture",
         "attention_stages",
@@ -51,6 +52,7 @@ OPTIONAL_HYPERPARAM_KEYS = {
     | SHARED_OPTIONAL_KEYS,
     "resblock_2d": {
         "mass_weight_power",
+        "gaussian_beta",
         "optimizer",
         "block_architecture",
         "attention_stages",
@@ -123,6 +125,7 @@ def build_model(network, input_shape, hyperparams, output_shape=None, n_maps=1):
             head=hyperparams["output_head"],
             output_shape=output_shape,
             predict_variance=hyperparams["predict_variance"],
+            gaussian_beta=hyperparams.get("gaussian_beta", 0.0),
             n_maps=n_maps,
             **network_kwargs,
         )
@@ -141,6 +144,7 @@ def build_model(network, input_shape, hyperparams, output_shape=None, n_maps=1):
             head_dropout_rate=hyperparams["dropout_rate"],
             block_dropout_rate=hyperparams["block_dropout_rate"],
             predict_variance=hyperparams["predict_variance"],
+            gaussian_beta=hyperparams.get("gaussian_beta", 0.0),
             n_maps=n_maps,
             **network_kwargs,
         )

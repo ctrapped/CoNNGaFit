@@ -99,6 +99,8 @@ class NeuralNetwork(nn.Module):
             nn.GaussianNLLLoss()(mean, target, logvar.exp()) rather than plain MSE.
             With a conv head the log-variances are n_maps more output
             channels from the head's output conv instead of a second Linear.
+        gaussian_beta: with predict_variance, train_model.compute_loss trains with beta-NLL, each value's Gaussian
+            NLL times its predicted variance ** gaussian_beta (0, the default: plain Gaussian NLL). Unused by forward().
         head: the output head that turns the decoder's features into maps (see Architecture above):
             'fc' (default) - pooled to fc_pool_shape, then the fully connected layers set by n_fc and
                 n_fc_layers. Its output Linear has (n_fc, or n_filt0 * prod(fc_pool_shape) with no hidden
@@ -136,6 +138,7 @@ class NeuralNetwork(nn.Module):
         output_activation=nn.Identity,
         upsample_mode="conv_transpose",
         predict_variance=False,
+        gaussian_beta=0.0,
         head="fc",
         output_shape=None,
         n_head_blocks=2,
@@ -146,6 +149,7 @@ class NeuralNetwork(nn.Module):
     ):
         super().__init__()
         self.predict_variance = predict_variance
+        self.gaussian_beta = gaussian_beta  # Read by train_model.compute_loss
         self.n_maps = n_maps
         if n_stages < 2:
             raise ValueError("n_stages must be >= 2 (need at least one skip connection)")

@@ -46,6 +46,8 @@ class SpectralResNet2d(nn.Module):
         n_maps: number of predicted maps.
         n_head_blocks: residual blocks in the head (>= 0).
         predict_variance: if True, forward() also returns a per-pixel log-variance for each map.
+        gaussian_beta: with predict_variance, train_model.compute_loss trains with beta-NLL, each value's Gaussian
+            NLL times its predicted variance ** gaussian_beta (0, the default: plain Gaussian NLL). Unused by forward().
         output_activation: zero-arg callable applied to the predicted mean (default nn.Identity).
         head_dropout_rate: channel-wise dropout before the head's output conv.
         block_dropout_rate: channel-wise dropout inside every U-Net block.
@@ -67,6 +69,7 @@ class SpectralResNet2d(nn.Module):
         n_maps=1,
         n_head_blocks=2,
         predict_variance=False,
+        gaussian_beta=0.0,
         output_activation=nn.Identity,
         head_dropout_rate=0.0,
         block_dropout_rate=0.0,
@@ -81,6 +84,7 @@ class SpectralResNet2d(nn.Module):
         self.output_shape = self.input_shape[1:]
         self.n_maps = n_maps
         self.predict_variance = predict_variance
+        self.gaussian_beta = gaussian_beta  # Read by train_model.compute_loss
 
         # No time conditioning, so BatchNorm in the encoder, as in the U-Net and head
         self.encoder = SpectralEncoder(n_filt0, n_spectral_layers, kernel_encoder, activation, max_groups=None)

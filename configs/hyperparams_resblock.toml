@@ -80,6 +80,14 @@ mass_weight_power = 0
 # 1e-6 in the units of the labels it trains on.
 predict_variance = false
 
+# Optional (default 0), with predict_variance: train with beta-NLL (Seitzer et al. 2022), each value's
+# Gaussian NLL times its predicted variance ** gaussian_beta (no gradient through that factor), so
+# values the network gives a large variance still pull on the mean. In [0, 1]:
+#   0   - plain Gaussian NLL
+#   0.5 - the paper's recommendation
+#   1   - the mean trains as with MSE
+gaussian_beta = 0
+
 # Predict (and so score the accuracy and MSE of) the training and validation sets every
 # predict_every epochs, and on the final epoch; the loss is computed every epoch.
 predict_every = 1

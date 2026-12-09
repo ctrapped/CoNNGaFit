@@ -46,6 +46,7 @@ For a 128³ cube: stem → 32³; encoder stages 0–3 at 32³, 16³, 8³, 4³ wi
 | `dropout_rate` | 0–1 (configs: 0.3) | Dropout in the head | First regularizer to reach for |
 | `block_dropout_rate` | 0–1 (default 0) | Channel-wise `Dropout3d` in every residual/deconv block | Broad regularizer; start at 0.1–0.15 |
 | `predict_variance` | bool | Also predict a per-value log-variance; train with Gaussian NLL | Needs `label_scaling` ≠ `"none"`. Changes the accuracy metric to "within 1σ" |
+| `gaussian_beta` | 0–1 (default 0) | With `predict_variance`, β-NLL: weight each value's NLL by its (detached) predicted variance^β | 0.5 (Seitzer et al. 2022) if the NLL leaves high-variance values' means undertrained; the loss is no longer comparable to runs with β = 0 |
 | `mass_weight_power` | ≥ 0 (default 0) | Weight each value's loss by mass^p (normalized per image) | 0.5 for curves, 1 for velocity maps in our runs; pixels with no mass are not trained |
 | `block_architecture` **(main)** | `"post_activation"` (default), `"identity_skip"` | Residual block layout | `identity_skip` starts each block as the identity (zero-init second norm), puts dropout between the convs, and has no activation after the add; often trains more stably in deeper nets |
 | `attention_stages` **(main)** | list of stage indices, default `[]` | `SelfAttention` after the listed encoder stages and the decoder stage at the same resolution | Cost ∝ (voxels at that stage)². For 128³ cubes stage 3 (64 voxels) and 2 (512) are cheap, 1 (4096) is heavy, 0 (32768) is impractical |
