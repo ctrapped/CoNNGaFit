@@ -6,6 +6,10 @@
 
 Training data comes from [VeryObservableFIRE](https://github.com/ctrapped/VeryObservableFIRE) (VOF), which turns FIRE galaxy simulations into synthetic telescope observations paired with the true gas properties at every pixel.
 
+![A FIRE-2 galaxy (m12c, 45° inclination) from the test set: its HI column density, its true radial mass flux through each pixel, and the radial mass flux a network predicted from the HI datacube](examples/m12c_i45_pa90_515.png)
+
+*A galaxy from the test set (FIRE-2 m12c, 45° inclination). Left to right: its observed HI column density, the true radial mass flux through each pixel (inflow is blue, outflow red), and the network's prediction from the HI datacube alone. Gray pixels fall below the detection limit, and the circles show the beam. Made with `scripts/make_summary_figure.py`.*
+
 ## Highlights
 
 - **Networks:** a 3-d residual U-Net (`conngafit/models/unet3d_resblock.py`) that reads a whole spectral datacube and predicts a map (one value per pixel) or a radial curve, optionally with each value's 1σ. Three output heads are available: two fully convolutional heads for large images, and a fully connected head for small images and radial curves. A conditional diffusion model (DDPM, `conngafit/models/unet3d_ddpm.py`) instead samples maps from their posterior, giving each pixel's mean and standard deviation. Both have a 2-d variant (`resblock_2d` and `ddpm_2d`, `conngafit/models/spectral_unet2d.py`) that first compresses each pixel's spectrum with a learned spectral encoder, then predicts the maps with a 2-d U-Net at full map resolution.
