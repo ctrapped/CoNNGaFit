@@ -22,10 +22,8 @@ from matplotlib.colors import LinearSegmentedColormap, LogNorm, Normalize
 from matplotlib.patches import Circle
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 from mpl_toolkits.axes_grid1.anchored_artists import AnchoredSizeBar
-from scipy.ndimage import gaussian_filter
 
 from conngafit.datasets import (
-    MOMENTUM_TARGETS,
     TARGET_SETTINGS,
     find_vof_images,
     label_map,
@@ -44,7 +42,9 @@ from conngafit.train_model import dataset_sources
 from conngafit.use_model import load_model, predict
 
 ARCSEC_PER_RADIAN = 206264.806
-FWHM_PER_SIGMA = 2 * np.sqrt(2 * np.log(2))
+# The showcase shows radial momenta as the mass flux through each pixel: momentum / pixel width, in Msun/yr
+MASS_FLUX_LABELS = {"radial_momentum": "Radial Mass Flux", "cylindrical_radial_momentum": "Cyl. Radial Mass Flux"}
+KM_S_PER_KPC_IN_PER_YR = 1.0227e-9  # (1 km/s) / (1 kpc) in yr^-1
 SHOWCASE_STYLE = {
     "font.size": 15,
     "axes.titlesize": 17,
@@ -207,18 +207,6 @@ def beam_fwhm_pixels(path, n_pixels):
         return beam_kpc / f.attrs["fov_kpc"] * n_pixels
 
 
-def beam_smooth(target, true_map, true_mass, fwhm_pixels):
-    """true_map smoothed by the beam. Velocities are mass-weighted, smooth(mass * v) / smooth(mass), as observed."""
-
-    def smooth(a):
-        return gaussian_filter(a.astype(float), fwhm_pixels / FWHM_PER_SIGMA, mode="constant")
-
-    if target == "mass" or target in MOMENTUM_TARGETS:
-        return smooth(true_map)
-    mass = smooth(true_mass)
-    return np.divide(smooth(true_mass * true_map), mass, out=np.zeros_like(mass), where=mass > 0)
-
-
 def map_norm(target, maps):
     """One color scale for the target's maps (NaN where cut), from the percentiles of their values."""
     values = np.concatenate([m[np.isfinite(m)] for m in maps])
@@ -246,20 +234,23 @@ def align_titles(fig, axes):
         ax._autotitlepos = False  # Otherwise matplotlib moves it back when saving
 
 
-def save_showcase_figure(figure_file, target, cube, fov_kpc, true_map, smoothed, prediction, beam_pixels, cut=None):
-    """Save the moment-0 map, true map, beam-smoothed true map and predicted map of a test image in one row. Pixels
-    below the column density cut (cm^-2) are grayed out. Returns the fraction of pixels shown."""
+def save_showcase_figure(figure_file, target, cube, fov_kpc, true_map, prediction, beam_pixels, cut=None):
+    """Save the moment-0 map, true map and predicted map of a test image in one row. Pixels below the column density
+    cut (cm^-2) are grayed out. Returns the fraction of pixels shown."""
     param_label, unit_label, _ = TARGET_SETTINGS[target]
+    if target in MASS_FLUX_LABELS:
+        to_mass_flux = KM_S_PER_KPC_IN_PER_YR / (fov_kpc / cube.shape[1])
+        true_map, prediction = true_map * to_mass_flux, prediction * to_mass_flux
+        param_label, unit_label = MASS_FLUX_LABELS[target], r"[M$_{\odot}$ yr$^{-1}$]"
     column_density = cube.sum(axis=2)
     shown = np.ones(column_density.shape, bool) if cut is None else column_density > cut
-    maps = [np.where(shown, m, np.nan) for m in (column_density, true_map, smoothed, prediction)]
+    maps = [np.where(shown, m, np.nan) for m in (column_density, true_map, prediction)]
     density_norm = LogNorm(*np.percentile(maps[0][maps[0] > 0], [1, 99.9]))
     target_norm = map_norm(target, maps[1:])
     target_cmap = DIVERGING_CMAP if target in DIVERGING_MAP_TARGETS else TARGET_CMAP
     panels = [
         ("Observed HI: moment 0", r"Column density [cm$^{-2}$]", density_norm, DENSITY_CMAP),
         (f"True {param_label}", unit_label, target_norm, target_cmap),
-        (f"True {param_label}, beam-smoothed", unit_label, target_norm, target_cmap),
         (f"Predicted {param_label}", unit_label, target_norm, target_cmap),
     ]
     half = fov_kpc / 2
@@ -267,7 +258,7 @@ def save_showcase_figure(figure_file, target, cube, fov_kpc, true_map, smoothed,
     beam_center = -half + max(beam_radius, fov_kpc / 40) + fov_kpc / 20
 
     with plt.rc_context(SHOWCASE_STYLE):
-        fig, axes = plt.subplots(1, 4, figsize=(20, 6.6), gridspec_kw={"wspace": 0.06})
+        fig, axes = plt.subplots(1, 3, figsize=(15, 6.6), gridspec_kw={"wspace": 0.06})
         colorbar_axes = []
         for ax, values, (title, label, norm, cmap) in zip(axes, maps, panels):
             cmap = plt.get_cmap(cmap).copy()
@@ -322,9 +313,8 @@ def save_showcase_figures(showcase_dir, paths, names, images, means, k, target, 
     showcase_dir.mkdir(exist_ok=True)
     shown = []
     for i, (path, name) in enumerate(zip(paths, names)):
-        true_map, true_mass = images["true_maps"][i, k], images["true_mass"][i]
+        true_map = images["true_maps"][i, k]
         beam_pixels = beam_fwhm_pixels(path, true_map.shape[1])
-        smoothed = beam_smooth(target, true_map, true_mass, beam_pixels)
         shown.append(
             save_showcase_figure(
                 showcase_dir / f"{name}{suffix}.png",
@@ -332,7 +322,6 @@ def save_showcase_figures(showcase_dir, paths, names, images, means, k, target, 
                 images["cubes"][i],
                 images["fovs_kpc"][i],
                 true_map,
-                smoothed,
                 means[i, k],
                 beam_pixels,
                 cut,
