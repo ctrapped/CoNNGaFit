@@ -42,11 +42,23 @@ block_architecture = "post_activation"
 # pixel, in the encoder and in the decoder stage at the same resolution, e.g. [2,3]. Cost grows as the stage's pixel
 # count squared: a 128x128 map has 16384 pixels at stage 0 and 1024 at stage 2.
 attention_stages = []
+# Optional (default "conv_transpose"): how each decoder stage upsamples. "conv_transpose" is a learned stride-2
+# transposed conv; "interpolation" interpolates, then applies a 1x1 conv, which avoids the checkerboard artifacts a
+# transposed conv can leave in the maps.
+upsample_mode = "conv_transpose"
+# Optional (default "linear"): how each datacube is scaled before it is normalized. "asinh" takes asinh(x / s), with s
+# the training set's standard deviation: linear for faint voxels and logarithmic for bright ones, so the brightest
+# voxels (often hundreds of s) don't dominate the network's input.
+input_scaling = "linear"
 
 # Label scaling, computed once from every training label and saved with the model:
 #   "none"      - train on labels in physical units
 #   "symmetric" - divide by max(|label|), to [-1, 1] (e.g. radial momentum)
 #   "one-sided" - map [min(label), max(label)] to [-1, 1] (e.g. rotational velocity)
+#   "asinh"     - asinh(label / s), then divided by its max(|.|), to [-1, 1], with s the 90th percentile of the
+#                 nonzero |label|:
+#                 linear for typical labels and logarithmic for extreme ones, so a few fast outflows don't squeeze
+#                 the rest toward 0 (e.g. radial velocity, mass flux)
 label_scaling = "none"
 
 # Weight each pixel's loss (MSE, or Gaussian NLL with predict_variance) by its mass ** mass_weight_power,
@@ -66,6 +78,10 @@ predict_variance = false
 # Predict (and so score the accuracy and MSE of) the training and validation sets every
 # predict_every epochs, and on the final epoch; the loss is computed every epoch.
 predict_every = 1
+
+# Optional (default 5): also save the network every checkpoint_every epochs, to <run-name>_Epoch<N> beside the final
+# network, so a run stopped early (e.g. by its time limit) leaves a usable network; 0 saves only at the end.
+checkpoint_every = 5
 
 # Random seed for weight initialization, dropout and the order of training batches. Runs with the same
 # seed, data and hyperparameters on the same machine give the same network.

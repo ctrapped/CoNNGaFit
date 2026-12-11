@@ -533,17 +533,21 @@ def save_test_summary(figure_file, images, names, curves, sigmas, result, target
         ax_check.set(xlabel="(predicted − true) / predicted 1σ", ylabel="Density", title="Uncertainty check")
         ax_check.legend(fontsize=8, loc="upper right")
 
-    # Training histories; the MSE of the mean is NaN on epochs whose predictions weren't scored. Axes limited to the
-    # typical values (see set_history_limits)
+    # Training histories; the MSE of the mean is NaN on epochs whose predictions weren't scored (and every epoch for
+    # the DDPM's training set), so each history is drawn on its own scored epochs. Axes limited to the typical values
+    # (see set_history_limits)
     for ax, training, validation, title in (
         (ax_mse, result.training_mses, result.validation_mses, "MSE of the mean (scaled labels)"),
         (ax_loss, result.training_losses, result.validation_losses, "Loss (training objective)"),
     ):
         epochs = np.arange(1, len(training) + 1)
-        evaluated = np.isfinite(training) & np.isfinite(validation)
-        ax.plot(epochs[evaluated], training[evaluated], label="Training")
-        ax.plot(epochs[evaluated], validation[evaluated], label="Validation")
-        set_history_limits(ax, training[evaluated], validation[evaluated])
+        for history, history_label in ((training, "Training"), (validation, "Validation")):
+            scored = np.isfinite(history)
+            if scored.any():
+                ax.plot(epochs[scored], history[scored], label=history_label)
+            else:  # Keep the colors (and legend) matched to the other panels
+                ax.plot([], [], label=f"{history_label} (not predicted)")
+        set_history_limits(ax, training, validation)
         ax.set(xlabel="Epoch", ylabel=title, title=title)
         ax.legend(fontsize=8, loc="upper left")
 
@@ -580,6 +584,13 @@ def save_test_summary(figure_file, images, names, curves, sigmas, result, target
 # either map isn't positive (e.g. counter-rotating gas) are left out of those errors. Other targets can be negative,
 # so their errors are predicted - true
 LOG_MAP_TARGETS = {"mass", "rotational_momentum"}
+# Signed map targets whose inflows and outflows are told apart by color: plotted in a diverging colormap centered on 0
+DIVERGING_MAP_TARGETS = {
+    "radial_velocity",
+    "cylindrical_radial_velocity",
+    "radial_momentum",
+    "cylindrical_radial_momentum",
+}
 
 
 def _ring_curve(ring, n_rings, target, values, mass, sigma=None):
@@ -614,7 +625,8 @@ def save_test_map_summary(
              maps, their error, the prediction's signal-to-noise, and the radial curves binned from both maps.
 
     Only detected pixels count in the statistics and are shown on the map panels. Errors are in dex for
-    LOG_MAP_TARGETS, otherwise predicted - true in target's units.
+    LOG_MAP_TARGETS, otherwise predicted - true in target's units. The true and predicted maps of
+    DIVERGING_MAP_TARGETS are drawn in "seismic" on a scale symmetric about 0.
 
     images: as examples/demo_utils.load_images returns; "fovs_kpc" is used, and "cubes" only for the three example
         images, so it can be any sequence that loads a cube when indexed instead of every cube in memory.
@@ -710,8 +722,15 @@ def save_test_map_summary(
     density_norm = LogNorm(*np.percentile(all_density, [1, 99.9]))
     example_true = np.concatenate([true_maps[i][valid[i]] for i in picked])
     example_predicted = np.concatenate([maps[i][valid[i]] for i in picked])
-    value_low, value_high = np.percentile(np.concatenate([example_true, example_predicted]), [1, 99])
-    value_style = {"norm": LogNorm(value_low, value_high)} if log_target else {"vmin": value_low, "vmax": value_high}
+    example_values = np.concatenate([example_true, example_predicted])
+    if log_target:
+        value_style = {"norm": LogNorm(*np.percentile(example_values, [1, 99])), "cmap": "magma"}
+    elif target in DIVERGING_MAP_TARGETS:  # Symmetric about 0, so white is no flow and the two colors its direction
+        value_limit = np.percentile(np.abs(example_values), 99)
+        value_style = {"vmin": -value_limit, "vmax": value_limit, "cmap": "seismic"}
+    else:
+        value_low, value_high = np.percentile(example_values, [1, 99])
+        value_style = {"vmin": value_low, "vmax": value_high, "cmap": "magma"}
     error_limit = np.percentile(np.abs(np.concatenate([errors_map[i][valid[i]] for i in picked])), 99)
     if map_sigmas is not None:
         snr = maps / np.where(map_sigmas > 0, map_sigmas, np.nan)
@@ -726,12 +745,12 @@ def save_test_map_summary(
             (
                 np.ma.masked_where(hidden, true_maps[i]),
                 f"True {param_label} {unit_label}",
-                {**value_style, "cmap": "magma"},
+                value_style,
             ),
             (
                 np.ma.masked_where(hidden, maps[i]),
                 f"Predicted {param_label} {unit_label}",
-                {**value_style, "cmap": "magma"},
+                value_style,
             ),
             (
                 np.ma.masked_where(hidden, errors_map[i]),

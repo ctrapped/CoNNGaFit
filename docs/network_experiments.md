@@ -51,6 +51,8 @@ For a 128³ cube: stem → 32³; encoder stages 0–3 at 32³, 16³, 8³, 4³ wi
 | `attention_stages` **(main)** | list of stage indices, default `[]` | `SelfAttention` after the listed encoder stages and the decoder stage at the same resolution | Cost ∝ (voxels at that stage)². For 128³ cubes stage 3 (64 voxels) and 2 (512) are cheap, 1 (4096) is heavy, 0 (32768) is impractical |
 | `n_stages` | int ≥ 2 (default 4) | U-Net encoder depth, checked against the cube size | Fewer stages: smaller receptive field and bottleneck; more needs a larger cube |
 | `n_head_blocks` | int (default 2) | 2-d residual blocks in the `conv` head | |
+| `upsample_mode` | `"conv_transpose"` (default), `"interpolation"` | How each decoder stage (and `conv_halfres`'s extra stage) upsamples | `"interpolation"` (trilinear interpolation + 1×1×1 conv) avoids checkerboard artifacts in maps |
+| `input_scaling` | `"linear"` (default), `"asinh"` | `"asinh"` takes asinh(x / s) of every voxel before normalizing, with s the training set's standard deviation: linear below s, logarithmic above | Try it when errors trace the column density: the brightest voxels can be hundreds of s |
 
 ### Output heads
 
@@ -68,7 +70,6 @@ For a 128³ cube: stem → 32³; encoder stages 0–3 at 32³, 16³, 8³, 4³ wi
 | `n_fc_layers` | 1 | Hidden layers in the fc head (ignored if `n_fc` is a list) |
 | `fc_pool_shape` | (8, 8, 8) | Grid the fc head pools to; sets the fc input size `n_filt0 × prod(shape)` |
 | `head_channels` | 64 | Width of the `conv_halfres` head's convs |
-| `upsample_mode` | `"conv_transpose"` | Or `"interpolation"` (trilinear interpolation + 1×1×1 conv): avoids checkerboard artifacts in maps |
 | `stem_activation` | `nn.LeakyReLU` | |
 | `block_activation` | `nn.ReLU` | e.g. `nn.SiLU`, `nn.GELU` |
 | `head_activation` | ReLU (`conv`), LeakyReLU (others) | |
@@ -101,18 +102,19 @@ only: no radial curves, no `mass_weight_power`, no `predict_variance`.
 | `n_timesteps` | int (config: 1000) | Diffusion steps T | Prediction cost ∝ T. A checkpoint only loads with the same T and schedule |
 | `schedule` | `"cosine"` (config), `"linear"` | Noise schedule | Cosine destroys signal more gradually; better for small, low-resolution maps |
 | `n_samples` | int (config: 30) | Posterior draws per prediction | Cost ∝ n_samples. More draws give a less noisy mean and σ |
-| `label_scaling` | `"symmetric"` / `"one-sided"` | Must map labels to [−1, 1] to match the noise; predicted clean maps are clipped to [−1, 1] | `"none"` turns clipping off |
-| `predict_every` | int (config: 500) | How often training predicts (scores accuracy and MSE) | Each prediction costs `n_samples × n_timesteps` denoiser passes per cube |
+| `label_scaling` | `"symmetric"` / `"one-sided"` / `"asinh"` | Must map labels to [−1, 1] to match the noise; predicted clean maps are clipped to [−1, 1] | `"none"` turns clipping off. With `"asinh"`, each pixel's prediction is the median of its samples and its σ half their 15.9th–84.1st percentile width: through asinh's exponential inverse, a mean and standard deviation are dominated by the few samples in the tails |
+| `predict_every` | int (config: 500) | How often training predicts the validation set (scores accuracy and MSE); the training set is never predicted | Each prediction costs `n_samples × n_timesteps` denoiser passes per cube |
 | `time_encoding_dim` **(main)** | 128 | Width of the sinusoidal timestep encoding | On `main` the learned embedding is as wide as the widest encoder stage |
 | `block_architecture`, `attention_stages` **(main)** | as for resblock | | `hyperparams_ddpm.toml` on `main` sets `attention_stages = [2]` |
 | `n_stages` | int ≥ 2 (default 4) | Denoiser depth | |
 | `n_head_blocks` | int ≥ 0 (default 2) | Full-resolution 2-d blocks in the head (`MapHead3d`) | |
+| `upsample_mode` | `"interpolation"` (default), `"conv_transpose"` | How each decoder stage upsamples | Interpolation avoids checkerboard artifacts, which look like structured noise to the denoiser |
+| `input_scaling` | as for resblock | | |
 
 ### Constructor only
 
 | Argument | Default | What it changes |
 |---|---|---|
-| `upsample_mode` | `"interpolation"` | Avoids checkerboard artifacts, which look like structured noise to the denoiser |
 | `max_groups` | 8 | Upper bound on GroupNorm groups |
 | `stem_activation`, `block_activation` | LeakyReLU, SiLU | |
 | `GaussianDiffusion(clip_range)` | (−1, 1) | Bounds on the predicted clean map during sampling |
@@ -133,8 +135,9 @@ only: no radial curves, no `mass_weight_power`, no `predict_variance`.
 `n_spectral_layers` strided 3-d convs with kernel `(k0, k1, k1)`, each halving the spectral axis and doubling the
 channels, then a `SpectralAttentionPool` over what is left of it. A 3×3 conv brings the features to `n_filt0`
 channels, a 2-d `UNet` of `n_stages` stages refines them at the **full map resolution**, and `MapHead2d` predicts the
-maps. Every layer, the encoder included, uses BatchNorm (no time conditioning). Maps only, with the same
-`predict_variance` and MC dropout as the ResBlock U-Net.
+maps. Its output conv starts at zero, so an untrained network predicts a mean (and log-variance) of 0. Every layer,
+the encoder included, uses BatchNorm (no time conditioning). Maps only, with the same `predict_variance` and MC
+dropout as the ResBlock U-Net.
 
 For a 128³ cube with the config: encoder 128 → 64 → 32 → 16 spectral channels at 128×128, pooled to
 `4 × n_filt0` features per pixel; U-Net stages 0–4 at 128², 64², 32², 16², 8² with `n_filt0`, 2×, 4×, 8×, 16×
@@ -155,6 +158,8 @@ channels.
 | `predict_variance`, `mass_weight_power` | as for resblock | | |
 | `block_architecture` | as for resblock | Every U-Net and head block | |
 | `attention_stages` | list, default `[]` | `SelfAttention` over every pixel after the listed stages | Cost ∝ (pixels at that stage)². For 128² maps stage 2 (1024 pixels) is cheap, 1 (4096) is heavy, 0 (16384) is impractical |
+| `upsample_mode` | `"conv_transpose"` (default), `"interpolation"` | How each decoder stage upsamples | `"interpolation"` (bilinear interpolation + 1×1 conv) avoids checkerboard artifacts |
+| `input_scaling` | as for resblock | | |
 | `max_grad_norm` | config: 1.0 | Gradient clipping | On in the config: an unclipped prototype diverged on one seed of three |
 
 `output_head` and `n_fc` don't apply: there is one map head and no radial curves.
@@ -163,7 +168,6 @@ channels.
 
 | Argument | Default | What it changes |
 |---|---|---|
-| `upsample_mode` | `"conv_transpose"` | Or `"interpolation"` (bilinear interpolation + 1×1 conv) |
 | `activation` | `nn.ReLU` | Every layer's activation |
 | `max_groups` | 8 | Upper bound on GroupNorm groups in self-attention |
 | `output_activation` | `nn.Identity` | As for resblock |
@@ -189,12 +193,12 @@ once per cube.
 | `n_timesteps`, `schedule`, `n_samples`, `label_scaling`, `predict_every`, `time_encoding_dim` | as for ddpm | | |
 | `block_architecture` | as for resblock | | |
 | `attention_stages` | list (config: `[2]`) | As for resblock_2d | |
+| `upsample_mode`, `input_scaling` | as for ddpm | | |
 
 ### Constructor only
 
 | Argument | Default | What it changes |
 |---|---|---|
-| `upsample_mode` | `"interpolation"` | As for ddpm |
 | `activation` | `nn.SiLU` | Every layer's activation |
 | `max_groups` | 8 | Upper bound on GroupNorm groups |
 
@@ -239,7 +243,7 @@ To experiment with it: add a `"dilated"` entry to `HYPERPARAM_KEYS` and `build_m
 | `max_grad_norm` | 0 = off | Set to ~2–3× the typical norm in the log, so only spikes are clipped. Check `clipped in N of M batches` |
 | `epochs` | | The final epoch's EMA weights are saved (no best-epoch checkpoint) |
 | `predict_every` | ≥ 1 | Only affects how often accuracy/MSE are scored (and cost) |
-| `label_scaling` | `"none"`, `"symmetric"` (÷ max\|label\|), `"one-sided"` (min/max → [−1, 1]) | Symmetric for signed targets (radial momentum); one-sided for rotational velocity |
+| `label_scaling` | `"none"`, `"symmetric"` (÷ max\|label\|), `"one-sided"` (min/max → [−1, 1]), `"asinh"` (asinh(label / s) ÷ its max, s = 90th percentile of the nonzero \|label\|) | Symmetric for signed targets (radial momentum); one-sided for rotational velocity; asinh for heavy-tailed targets (radial velocity, mass flux) whose extremes would squeeze the bulk toward 0. With asinh, a predicted 1σ is half the width of the ±1σ interval in physical units, which is asymmetric |
 | `seed` | int | Weight init, dropout and batch order. Vary it to measure run-to-run scatter before trusting small differences |
 
 ### `train()` arguments / script flags

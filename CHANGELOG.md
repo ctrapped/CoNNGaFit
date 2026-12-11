@@ -6,6 +6,25 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Checkpoints during training: the optional `checkpoint_every` hyperparameter (default 5; 0 turns it off) also saves
+  the network (its EMA weights and everything `use_model.load_model` needs) every that many epochs, to
+  `<run-name>_Epoch<N>.pt` / `.hdf5` beside the final network, each kept, so a run stopped by its time limit leaves
+  a usable network. Each `.hdf5` records `epochs_trained`. Training can't yet resume from a checkpoint (the
+  optimizer state isn't saved).
+- `label_scaling = "asinh"`: each target's labels become asinh(label / s), with s the 90th percentile of the nonzero
+  |label|, divided by their max |.|, to [-1, 1]. Labels up to about s stay linear and the extremes are compressed, so
+  a few fast outflows don't squeeze most of a radial velocity or mass flux map toward 0. The checkpoint records s as
+  `label_asinh_scale`. A predicted 1σ is converted to physical units as half the width of its ±1σ interval, which
+  the asinh makes asymmetric. With asinh labels the DDPM summarizes its samples by their median and half their
+  15.9th–84.1st percentile width (`GaussianDiffusion(summary="median")`, `unet3d_ddpm.summarize_samples`): through
+  asinh's exponential inverse, their mean and standard deviation are dominated by the few samples in the tails.
+  `datasets.LabelScaling` does every conversion between physical and scaled labels.
+- Two optional hyperparameters for every network. `upsample_mode` (`"conv_transpose"` or `"interpolation"`) sets
+  how the U-Net's decoder upsamples, which was a constructor argument only; each network keeps its default.
+  `input_scaling = "asinh"` takes asinh(x / s) of every voxel before normalizing, with s the training set's standard
+  deviation, so the brightest voxels don't dominate the input; the default `"linear"` normalizes as before. The
+  checkpoint records s as `input_asinh_scale`, and `image_stats` are then of the compressed cubes, so
+  `use_model.predict` compresses the cube as training did. `datasets.image_transform` builds that transform for both.
 - `blocks.SelfAttention`: self-attention over every position of a feature map, voxels of a cube or pixels of a map
   (GroupNorm, 1x1 q/k/v, scaled dot-product attention and a zero-initialised output projection added to the input).
   The `resblock`, `ddpm`, `resblock_2d` and `ddpm_2d` networks add it after the residual blocks of the encoder and
@@ -106,6 +125,21 @@ All notable changes to this project are documented here. The format follows
   `tests/integration/test_pipeline_ddpm.py` (the DDPM's training and inference pipeline).
 
 ### Changed
+- The DDPMs (`ddpm`, `ddpm_2d`) no longer predict the training set during training: sampling every training cube
+  every `predict_every` epochs (n_samples × n_timesteps denoiser passes each) took most of the run. Their training
+  MSE is NaN, and they save no training snapshots or comparison images; the validation and test sets are predicted
+  as before. The history plots draw each MSE on its own scored epochs. The regression networks are unchanged.
+- `plotting.save_test_map_summary` draws the true and predicted maps of signed radial targets (`radial_velocity`,
+  `cylindrical_radial_velocity`, `radial_momentum`, `cylindrical_radial_momentum`; `plotting.DIVERGING_MAP_TARGETS`)
+  in "seismic" on a scale symmetric about 0, so white is no flow and red and blue tell outflow from inflow.
+- The accuracy during training is scored in physical units, within 0.1 label standard deviations of each label.
+  It is unchanged for the linear label scalings. `train_model.calc_label_scaling` returns a `datasets.LabelScaling`
+  and that tolerance, `save_checkpoint` and `save_batch_outputs` take a `label_scaling`, and `scale_label` is
+  removed.
+- The `resblock_2d` network's output conv starts at zero, as the DDPM's does, so an untrained network predicts a mean
+  and log-variance of 0 everywhere, whatever its input. Before, a random output conv could start it at very large
+  values (and, with `predict_variance`, very small variances), with huge first gradients. Models saved before load
+  and predict unchanged, but the same seed now trains a different network.
 - The DDPM denoisers have `encode(cube)` and `denoise(features, y_t, t)` methods, and `forward` runs both.
   `GaussianDiffusion.sample` encodes each cube once and runs only `denoise` at each reverse step. As a result,
   `ddpm_2d` runs its spectral encoder once per cube instead of n_samples × T times, which makes sampling faster.
@@ -207,6 +241,9 @@ All notable changes to this project are documented here. The format follows
   datasets no longer use annotation CSVs. Run `use_model.run_inferences` on the validation images instead.
 
 ### Fixed
+- `examples/train_fire2_lowres_test.py` binned a predicted momentum map into a radial curve as if it were a
+  velocity (a mass-weighted mean), but compared it with the true curve's ring sums, so its curve figure and RMS were
+  meaningless for momentum targets. It now sums momenta in each ring, and prints the RMS in the target's units.
 - `fits_to_conngafit` wrote an all-zero cube when the FITS cube had as many channels as the network takes, or when
   its image didn't bin evenly into a grid larger than the network's, crashed when the cube had an odd number of
   channels more than the network takes, and saved a negative `pixel_res_kpc` without a distance. It now converts the

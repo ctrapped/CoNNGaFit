@@ -28,6 +28,8 @@ SHARED_KEYS = {
     "ema_decay",
     "max_grad_norm",
 }
+# Optional keys every network's hyperparameter file may have
+SHARED_OPTIONAL_KEYS = {"upsample_mode", "input_scaling", "checkpoint_every"}
 HYPERPARAM_KEYS = {
     "resblock": SHARED_KEYS | {"dropout_rate", "output_head", "predict_variance"},
     "ddpm": SHARED_KEYS | {"n_timesteps", "schedule", "n_samples"},
@@ -43,8 +45,10 @@ OPTIONAL_HYPERPARAM_KEYS = {
         "attention_stages",
         "n_stages",
         "n_head_blocks",
-    },
-    "ddpm": {"optimizer", "time_encoding_dim", "block_architecture", "attention_stages", "n_stages", "n_head_blocks"},
+    }
+    | SHARED_OPTIONAL_KEYS,
+    "ddpm": {"optimizer", "time_encoding_dim", "block_architecture", "attention_stages", "n_stages", "n_head_blocks"}
+    | SHARED_OPTIONAL_KEYS,
     "resblock_2d": {
         "mass_weight_power",
         "optimizer",
@@ -53,7 +57,8 @@ OPTIONAL_HYPERPARAM_KEYS = {
         "n_spectral_layers",
         "n_stages",
         "n_head_blocks",
-    },
+    }
+    | SHARED_OPTIONAL_KEYS,
     "ddpm_2d": {
         "optimizer",
         "time_encoding_dim",
@@ -62,13 +67,28 @@ OPTIONAL_HYPERPARAM_KEYS = {
         "n_spectral_layers",
         "n_stages",
         "n_head_blocks",
-    },
+    }
+    | SHARED_OPTIONAL_KEYS,
 }
 # Optional keys passed straight to each network's constructor; any left out take its defaults
 NETWORK_KEYS = {
-    "resblock": ("n_fc", "block_architecture", "attention_stages", "n_stages", "n_head_blocks"),
-    "ddpm": ("time_encoding_dim", "block_architecture", "attention_stages", "n_stages", "n_head_blocks"),
-    "resblock_2d": ("block_architecture", "attention_stages", "n_spectral_layers", "n_stages", "n_head_blocks"),
+    "resblock": ("n_fc", "block_architecture", "attention_stages", "n_stages", "n_head_blocks", "upsample_mode"),
+    "ddpm": (
+        "time_encoding_dim",
+        "block_architecture",
+        "attention_stages",
+        "n_stages",
+        "n_head_blocks",
+        "upsample_mode",
+    ),
+    "resblock_2d": (
+        "block_architecture",
+        "attention_stages",
+        "n_spectral_layers",
+        "n_stages",
+        "n_head_blocks",
+        "upsample_mode",
+    ),
     "ddpm_2d": (
         "time_encoding_dim",
         "block_architecture",
@@ -76,6 +96,7 @@ NETWORK_KEYS = {
         "n_spectral_layers",
         "n_stages",
         "n_head_blocks",
+        "upsample_mode",
     ),
 }
 # The networks trained by denoising and predicted by sampling, rather than regressed
@@ -149,6 +170,8 @@ def build_model(network, input_shape, hyperparams, output_shape=None, n_maps=1):
         n_timesteps=hyperparams["n_timesteps"],
         schedule=hyperparams["schedule"],
         clip_range=None if hyperparams["label_scaling"] == "none" else (-1.0, 1.0),
+        # Through asinh's exponential inverse, a mean of the samples is dominated by the few in the tails
+        summary="median" if hyperparams["label_scaling"] == "asinh" else "mean",
     )
 
 

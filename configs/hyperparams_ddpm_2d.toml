@@ -42,6 +42,14 @@ block_architecture = "post_activation"
 # pixel, in the encoder and in the decoder stage at the same resolution, e.g. [2,3]. Cost grows as the stage's pixel
 # count squared: a 128x128 map has 16384 pixels at stage 0 and 1024 at stage 2.
 attention_stages = [2]
+# Optional (default "interpolation"): how each decoder stage upsamples. "conv_transpose" is a learned stride-2
+# transposed conv; "interpolation" interpolates, then applies a 1x1 conv, which avoids checkerboard artifacts that
+# look like structured noise to the denoiser.
+upsample_mode = "interpolation"
+# Optional (default "linear"): how each datacube is scaled before it is normalized. "asinh" takes asinh(x / s), with s
+# the training set's standard deviation: linear for faint voxels and logarithmic for bright ones, so the brightest
+# voxels (often hundreds of s) don't dominate the network's input.
+input_scaling = "linear"
 
 # Diffusion: the denoiser learns to remove Gaussian noise added via the schedular to the label map
 # over n_timesteps steps
@@ -53,11 +61,15 @@ schedule = "cosine"  # Noise schedule: "cosine" or "linear"
 # Each sample map is inferred by taking n_timesteps passes of the denoiser.
 n_samples = 30
 
-# Predict (and so score the accuracy and MSE of) the training and validation sets every
-# predict_every epochs, and on the final epoch; the loss is computed every epoch.
+# Predict (and so score the accuracy and MSE of) the validation set every predict_every epochs, and on the
+# final epoch; the loss is computed every epoch. The training set is never predicted, as that is too slow.
 # Each prediction costs n_samples * n_timesteps denoiser passes per cube (very expensive)..
 # Set it to epochs or more to predict on the final epoch only
 predict_every = 500
+
+# Optional (default 5): also save the network every checkpoint_every epochs, to <run-name>_Epoch<N> beside the final
+# network, so a run stopped early (e.g. by its time limit) leaves a usable network; 0 saves only at the end.
+checkpoint_every = 5
 
 # Label scaling, computed once from every training label and saved with the model.
 # For DDPM scaling must be [-1,1] to match the Gaussian noise distribution.
@@ -65,6 +77,10 @@ predict_every = 500
 #   "none"      - train on labels in physical units
 #   "symmetric" - divide by max(|label|), to [-1, 1] (e.g. mass flux)
 #   "one-sided" - map [min(label), max(label)] to [-1, 1] (e.g. rotational velocity)
+#   "asinh"     - asinh(label / s), then divided by its max(|.|), to [-1, 1], with s the 90th percentile of the
+#                 nonzero |label|:
+#                 linear for typical labels and logarithmic for extreme ones, so a few fast outflows don't squeeze
+#                 the rest toward 0 (e.g. radial velocity, mass flux)
 label_scaling = "symmetric"
 
 # Random seed for weight initialization, dropout, the order of training batches and the diffusion noise. Runs with

@@ -107,13 +107,16 @@ Each path is a VOF output directory, containing one folder per inclination (`i45
 | | `n_filt0`, `k0`, `k1` | Filters in the first encoder stage (doubling at each later stage), stem kernel size, residual/deconv block kernel size. For the 2-d networks: filters in the spectral encoder's first layer and the U-Net's first stage, the encoder's spectral kernel size, and every spatial kernel size |
 | | `n_stages`, `n_head_blocks` (optional) | U-Net stages (the last is the bottleneck) and 2-d residual blocks in the map head; each network's class sets the defaults |
 | | `block_dropout_rate` | Channel-wise dropout inside every block (off by default) |
-| | `label_scaling` | `"none"`, `"symmetric"` (divide by max \|label\|) or `"one-sided"` (map [min, max] to [-1, 1]). The DDPM clips its samples to [-1, 1] unless `"none"` |
-| | `predict_every` | Predict the training and validation sets, and so score their accuracy and MSE, every `predict_every` epochs and on the final epoch; the loss is computed every epoch |
+| | `upsample_mode` (optional) | How the U-Net's decoder upsamples: `"conv_transpose"` (a learned stride-2 transposed conv; the default for `resblock` and `resblock_2d`) or `"interpolation"` (interpolation, then a 1×1 conv; the default for the DDPMs), which avoids checkerboard artifacts |
+| | `input_scaling` (optional) | `"linear"` (the default) normalizes each cube as it is; `"asinh"` first takes asinh(x / s), with s the training set's standard deviation, so the brightest voxels don't dominate the input |
+| | `label_scaling` | `"none"`, `"symmetric"` (divide by max \|label\|), `"one-sided"` (map [min, max] to [-1, 1]) or `"asinh"` (asinh(label / s), with s the 90th percentile of the nonzero \|label\|, divided by its max \|.\|: for heavy-tailed targets such as radial velocity, whose few extreme values would squeeze the rest toward 0). The DDPM clips its samples to [-1, 1] unless `"none"`, and with `"asinh"` reports each pixel's median and half 15.9th–84.1st percentile width instead of the mean and standard deviation |
+| | `checkpoint_every` (optional) | Also save the network every `checkpoint_every` epochs (default 5), to `<run-name>_Epoch<N>`, so a run stopped early leaves a usable network; 0 saves only at the end. Each `.hdf5` records `epochs_trained` |
+| | `predict_every` | Predict the training and validation sets, and so score their accuracy and MSE, every `predict_every` epochs and on the final epoch; the loss is computed every epoch. The DDPMs predict only the validation set: sampling the training set would be too slow |
 | | `seed` | Random seed for weight initialization, dropout, batch order and the diffusion noise; the same seed, data and settings on the same machine give the same network |
 | ResBlock (`resblock` and `resblock_2d`) | `output_head` (`resblock` only) | `"conv_halfres"`, `"conv"` or `"fc"` (see the comments in the file) |
 | | `n_fc` (optional, `resblock` only) | Width of the fully connected head's hidden layers (`output_head = "fc"` only) |
 | | `dropout_rate` | Dropout before the output layer |
-| | `predict_variance` | `true` also predicts each value's 1σ uncertainty: the network outputs a mean and log-variance and trains with `nn.GaussianNLLLoss` instead of MSE. Needs `label_scaling = "symmetric"` or `"one-sided"` |
+| | `predict_variance` | `true` also predicts each value's 1σ uncertainty: the network outputs a mean and log-variance and trains with `nn.GaussianNLLLoss` instead of MSE. Needs `label_scaling = "symmetric"`, `"one-sided"` or `"asinh"` |
 | | `mass_weight_power` (optional) | Weights each pixel's (or ring's) loss by mass to this power, normalized per image (0: unweighted, the default; 0.5 is a good start). Meant for velocity targets; pixels with no mass aren't trained, so their predictions and 1σ aren't meaningful |
 | DDPM (`ddpm` and `ddpm_2d`) | `n_timesteps`, `schedule` | Diffusion steps, and the noise schedule: `"cosine"` or `"linear"` |
 | | `n_samples` | Posterior samples per prediction. Each sample takes `n_timesteps` denoiser passes, so set `predict_every` to keep predictions during training affordable |
@@ -150,13 +153,15 @@ result.validation_losses  # and the other per-epoch losses, MSEs and accuracies
 ```
 NetworkWeights/
   <run-name>.pt       trained weights
+  <run-name>_Epoch<N>.pt, .hdf5
+                      the network after epoch N, every checkpoint_every epochs (default 5)
   <run-name>.hdf5     everything needed to rebuild and use the network: image normalization
-                      (image_stats), label scaling of each target (label_stats), the targets,
+                      (image_stats, and input_asinh_scale with input_scaling = "asinh"), label scaling of each target (label_stats), the targets,
                       input_shape, every hyperparameter of its network, and the full text of
                       both parameter files
 DiagnosticOutputs/
-  images/             final-epoch prediction vs. truth for every target of every training,
-                      validation and test sample (.hdf5, plus a comparison .png for validation
+  images/             final-epoch prediction vs. truth for every target of every training
+                      (not for the DDPMs), validation and test sample (.hdf5, plus a comparison .png for validation
                       and test), named <run-name>_<set>_<sample>_<target>_Epoch<N>;
                       with predict_variance or the DDPM, each prediction's 1σ (the DDPM's
                       posterior standard deviation) as "uncertainty", and a 1σ panel in the

@@ -212,6 +212,19 @@ def test_predict_with_uncertainty_shapes(make_diffusion, n_maps):
     assert (std > 0).any()  # the posterior samples differ
 
 
+@pytest.mark.parametrize("summary", ddpm.SAMPLE_SUMMARIES)
+def test_predict_with_uncertainty_summarizes_the_samples(make_diffusion, summary):
+    diffusion = make_diffusion(summary=summary)
+    cube = torch.randn(BATCH_SIZE, *INPUT_SHAPE)
+    torch.manual_seed(1)
+    samples = diffusion.sample(cube, n_samples=N_SAMPLES)
+    torch.manual_seed(1)  # the same draws again
+    center, spread = diffusion.predict_with_uncertainty(cube, n_samples=N_SAMPLES)
+    expected_center, expected_spread = ddpm.summarize_samples(samples, summary)
+    torch.testing.assert_close(center, expected_center)
+    torch.testing.assert_close(spread, expected_spread)
+
+
 def test_sampling_denoises_every_sample_at_every_timestep(make_diffusion):
     diffusion = make_diffusion()
     timesteps = []

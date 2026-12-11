@@ -4,6 +4,7 @@ with predict_variance, their 1-sigma uncertainties) of the expected size, both w
 checkpoint is reloaded by use_model.py. run_inference.py runs the committed demo network."""
 
 import tomllib
+from pathlib import Path
 
 import h5py
 import numpy as np
@@ -22,6 +23,7 @@ from conftest import (
     saved_test_outputs,
 )
 
+from conngafit import train_model
 from conngafit.train_model import train
 from conngafit.use_model import load_model, predict, run_inferences
 
@@ -82,6 +84,8 @@ def test_training_writes_valid_checkpoint(trained):
         assert tomllib.loads(hf["datasets_text"][()].decode())["radial_bins"] == radial_bins
         # image normalization and label scaling needed for inference are finite
         assert np.isfinite(hf["image_stats"][()]).all() and np.isfinite(hf["label_stats"][()]).all()
+        assert "input_asinh_scale" not in hf  # the cube is normalized without compressing it (input_scaling "linear")
+        assert "label_asinh_scale" not in hf  # and the labels are scaled linearly
         assert hf["label_stats"].shape == (2, len(targets))  # an offset and a scale for each target
     with h5py.File(run_dir / "diag" / "diagnostics" / f"{name}_LossesAndAccuracies.hdf5", "r") as hf:
         for history in ("training_losses", "validation_losses", "training_mses", "validation_mses"):
@@ -110,6 +114,42 @@ def test_checkpoint_reproduces_saved_prediction(trained):
             np.testing.assert_allclose(
                 std[m], np.squeeze(saved_uncertainty), rtol=PREDICTION_RTOL, atol=PREDICTION_ATOL
             )
+
+
+def test_asinh_input_scaling_reaches_inference(train_on_image):
+    """With input_scaling = "asinh", the checkpoint records the asinh scale, and predict compresses the cube as
+    training did, so a reloaded network gives the prediction training saved."""
+    with open(CONFIG_DIR / "hyperparams_resblock.toml", "rb") as f:
+        hyperparams = {**tomllib.load(f), **SMALL_HYPERPARAMS, "output_head": "conv", "input_scaling": "asinh"}
+    run_dir = train_on_image("asinh", hyperparams)
+    with h5py.File(run_dir / "nets" / "asinh.hdf5", "r") as hf:
+        assert hf["input_asinh_scale"][()] > 0 and np.isfinite(hf["image_stats"][()]).all()
+    model, metadata = load_model(str(run_dir / "nets" / "asinh"))
+    [(_, prediction)] = predict(model, metadata, [str(IMAGE)])
+    saved_prediction, _ = saved_test_outputs(run_dir, "asinh")
+    np.testing.assert_allclose(prediction[0], np.squeeze(saved_prediction), rtol=PREDICTION_RTOL, atol=PREDICTION_ATOL)
+
+
+def test_asinh_label_scaling_reaches_inference(train_on_image):
+    """With label_scaling = "asinh", the checkpoint records each target's asinh scale, and a reloaded network gives
+    the prediction and 1-sigma training saved, converted to physical units the same way."""
+    with open(CONFIG_DIR / "hyperparams_resblock.toml", "rb") as f:
+        hyperparams = {
+            **tomllib.load(f),
+            **SMALL_HYPERPARAMS,
+            "output_head": "conv",
+            "label_scaling": "asinh",
+            "predict_variance": True,
+        }
+    run_dir = train_on_image("asinh_labels", hyperparams)
+    with h5py.File(run_dir / "nets" / "asinh_labels.hdf5", "r") as hf:
+        assert hf["label_asinh_scale"].shape == (1,) and hf["label_asinh_scale"][0] > 0  # one scale per target
+    model, metadata = load_model(str(run_dir / "nets" / "asinh_labels"))
+    [(_, prediction, std)] = predict(model, metadata, [str(IMAGE)], return_std=True)
+    saved_prediction, saved_uncertainty = saved_test_outputs(run_dir, "asinh_labels")
+    np.testing.assert_allclose(prediction[0], np.squeeze(saved_prediction), rtol=PREDICTION_RTOL, atol=PREDICTION_ATOL)
+    np.testing.assert_allclose(std[0], np.squeeze(saved_uncertainty), rtol=PREDICTION_RTOL, atol=PREDICTION_ATOL)
+    assert np.isfinite(std).all() and (std > 0).all()
 
 
 def test_run_inferences_writes_expected_outputs(trained):
@@ -174,6 +214,53 @@ def test_train_from_python(tmp_path):
     assert sorted(p.name for p in (tmp_path / "diag").rglob("*") if p.is_file()) == ["python_LossesAndAccuracies.hdf5"]
     _, metadata = load_model(result.model_path)  # the checkpoint's generated parameter text loads back
     assert tomllib.loads(metadata["hyperparams_text"]) == hyperparams
+
+
+# (checkpoint_every, the epochs checkpointed before the final network): with the default, 5, none in 3 epochs
+CHECKPOINT_RUNS = [(None, []), (0, []), (1, [1, 2]), (2, [2])]
+
+
+@pytest.mark.parametrize(("checkpoint_every", "checkpointed"), CHECKPOINT_RUNS, ids=str)
+def test_checkpoints_during_training(tmp_path, monkeypatch, checkpoint_every, checkpointed):
+    """Every checkpoint_every epochs the network is saved to <run>_Epoch<N>, each kept, and when training ends to
+    <run>; every save loads as soon as it is written, and records how many epochs it was trained for."""
+    with open(CONFIG_DIR / "hyperparams_resblock.toml", "rb") as f:
+        hyperparams = {**tomllib.load(f), **SMALL_HYPERPARAMS, "output_head": "fc", "epochs": 3, "predict_every": 3}
+    if checkpoint_every is not None:
+        hyperparams["checkpoint_every"] = checkpoint_every
+    galaxy = {GALAXY: SNAPSHOT}
+    datasets = {
+        "target": TARGET,
+        "augment": "none",
+        "inclinations": [INCLINATION],
+        "radial_bins": 0,
+        "radial_projection": "sky",
+        "data_dir": IMAGE.parents[2],
+        "training": galaxy,
+        "validation": galaxy,
+        "testing": galaxy,
+    }
+    saved, save_checkpoint = [], train_model.save_checkpoint
+
+    def recording_save(model_path, *args, **kwargs):
+        save_checkpoint(model_path, *args, **kwargs)
+        _, metadata = load_model(model_path)  # each save is a usable network as soon as it is written
+        saved.append((Path(model_path).name, int(metadata["epochs_trained"])))
+
+    monkeypatch.setattr(train_model, "save_checkpoint", recording_save)
+    result = train(
+        hyperparams,
+        datasets,
+        run_name="ckpt",
+        network_dir=tmp_path / "nets",
+        output_dir=tmp_path / "diag",
+        save_diagnostics=False,
+    )
+    assert saved == [(f"ckpt_Epoch{n}", n) for n in checkpointed] + [("ckpt", 3)]  # the final network last
+    # every checkpoint is kept beside the final network
+    expected = {f"{name}{suffix}" for name, _ in saved for suffix in (".pt", ".hdf5")}
+    assert {p.name for p in (tmp_path / "nets").iterdir()} == expected
+    assert result.model_path == str(tmp_path / "nets" / "ckpt")
 
 
 def test_snapshots_during_training(tmp_path):

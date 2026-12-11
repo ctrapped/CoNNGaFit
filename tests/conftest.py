@@ -63,13 +63,19 @@ def network(request):
 @pytest.fixture
 def make_model():
     """Factory for a small regression network of a module; head (None for a network with one fixed head) and the
-    keyword arguments override the defaults."""
+    keyword arguments override the defaults. A network whose output conv starts at zero (the 2-d network) gets random
+    output weights instead, so its prediction depends on its input as a trained network's does; randomize_output=False
+    keeps the zero start."""
 
-    def make(module, head=None, **overrides):
+    def make(module, head=None, randomize_output=True, **overrides):
         kwargs = {**COMMON_KWARGS, **SMALL_KWARGS[module], **overrides}
         if head is not None:
             kwargs["head"] = head
-        return NETWORK_CLASSES[module](**kwargs)
+        model = NETWORK_CLASSES[module](**kwargs)
+        if randomize_output and module is spectral_unet2d:
+            torch.nn.init.normal_(model.head.out.weight)
+            torch.nn.init.normal_(model.head.out.bias)
+        return model
 
     return make
 

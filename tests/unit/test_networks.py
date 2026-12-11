@@ -5,6 +5,7 @@ import tomllib
 import pytest
 from conftest import CONFIG_DIR
 
+from conngafit.models.blocks import Upsample
 from conngafit.models.spectral_unet2d import SpectralResNet2d
 from conngafit.models.unet3d_ddpm import GaussianDiffusion
 from conngafit.models.unet3d_resblock import NeuralNetwork
@@ -15,6 +16,7 @@ from conngafit.networks import (
     build_model,
     model_summary,
 )
+from conngafit.train_model import check_hyperparams
 
 CONFIG_FILES = sorted(CONFIG_DIR.glob("hyperparams_*.toml"))
 # Big enough for the default four encoder stages, which the config files don't override
@@ -46,6 +48,49 @@ def test_build_model_matches_network(path):
     assert isinstance(model, NETWORK_CLASSES[hyperparams["network"]])
     if isinstance(model, GaussianDiffusion):
         assert model.denoiser.input_shape == BUILD_SHAPE  # built for the cube
+
+
+@pytest.mark.parametrize("upsample_mode", ["conv_transpose", "interpolation"])
+@pytest.mark.parametrize("path", CONFIG_FILES, ids=lambda path: path.name)
+def test_build_model_sets_upsample_mode(path, upsample_mode):
+    with open(path, "rb") as f:
+        hyperparams = {**tomllib.load(f), **SMALL_HYPERPARAMS, "upsample_mode": upsample_mode}
+    model = build_model(hyperparams["network"], BUILD_SHAPE, hyperparams)
+    # every decoder stage (and conv_halfres's extra stage) upsamples the same way
+    assert {m.mode for m in model.modules() if isinstance(m, Upsample)} == {upsample_mode}
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("upsample_mode", "nearest"),
+        ("input_scaling", "log"),
+        ("label_scaling", "log"),
+        ("checkpoint_every", -1),
+        ("checkpoint_every", 2.5),
+    ],
+)
+@pytest.mark.parametrize("path", CONFIG_FILES, ids=lambda path: path.name)
+def test_check_hyperparams_rejects_unknown_options(path, key, value):
+    with open(path, "rb") as f:
+        hyperparams = tomllib.load(f)
+    check_hyperparams(hyperparams)  # the config file itself is valid
+    with pytest.raises(ValueError, match=key):
+        check_hyperparams({**hyperparams, key: value})
+
+
+@pytest.mark.parametrize("path", CONFIG_FILES, ids=lambda path: path.name)
+def test_every_network_accepts_asinh_label_scaling(path):
+    with open(path, "rb") as f:
+        check_hyperparams({**tomllib.load(f), "label_scaling": "asinh"})
+
+
+@pytest.mark.parametrize(("label_scaling", "summary"), [("symmetric", "mean"), ("asinh", "median")])
+@pytest.mark.parametrize("network", ["ddpm", "ddpm_2d"])
+def test_ddpm_summarizes_asinh_samples_by_their_median(network, label_scaling, summary):
+    with open(CONFIG_DIR / f"hyperparams_{network}.toml", "rb") as f:
+        hyperparams = {**tomllib.load(f), **SMALL_HYPERPARAMS, "label_scaling": label_scaling}
+    assert build_model(network, BUILD_SHAPE, hyperparams).summary == summary
 
 
 def test_ddpm_rejects_radial_curves():

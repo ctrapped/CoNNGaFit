@@ -17,7 +17,7 @@ from pathlib import Path
 import h5py
 import numpy as np
 
-from conngafit.datasets import find_vof_images, label_map, radial_profile, ring_index
+from conngafit.datasets import MOMENTUM_TARGETS, find_vof_images, label_map, radial_profile, ring_index
 from conngafit.logging_setup import configure_logging
 from conngafit.plotting import save_test_map_summary, save_test_summary
 from conngafit.train_model import train
@@ -188,14 +188,21 @@ def main():
     stds = np.array([image_stds[0] for _, _, image_stds in predictions])
 
     if datasets["radial_bins"] == 0:
-        # Bin each predicted velocity map into the rotation curve, weighting each pixel by its true mass as the true
-        # curve is: mass * velocity is the momentum, and only the velocity carries an error
+        # Bin each predicted map into a radial curve as the true curve is binned (see radial_profile)
         true_mass, true_maps = images["true_maps"][:, 0], images["true_maps"][:, 1]
         ring = ring_index(true_mass.shape[1:], images["fovs_kpc"][0], N_RINGS)
+        inside = ring < N_RINGS  # Pixels in the corners, beyond the image edge, are left out
         curves, sigmas = [], []
-        for mass, velocity, velocity_sigma in zip(true_mass, means, stds):
-            momentum_var = (mass * velocity_sigma) ** 2
-            curve, sigma = map_curve(ring, mass, mass * velocity, N_RINGS, np.zeros_like(mass), momentum_var)
+        for mass, prediction, prediction_sigma in zip(true_mass, means, stds):
+            if target in MOMENTUM_TARGETS:
+                # Momenta are summed in each ring; the 1-sigma adds in quadrature, assuming independent pixel errors
+                curve = np.bincount(ring[inside], prediction[inside], N_RINGS)
+                sigma = np.sqrt(np.bincount(ring[inside], np.square(prediction_sigma[inside]), N_RINGS))
+            else:
+                # Velocities are weighted by the true mass: mass * velocity is the momentum, and only the velocity
+                # carries an error
+                momentum_var = (mass * prediction_sigma) ** 2
+                curve, sigma = map_curve(ring, mass, mass * prediction, N_RINGS, np.zeros_like(mass), momentum_var)
             curves.append(curve)
             sigmas.append(sigma)
         curves, sigmas = np.array(curves), np.array(sigmas)
@@ -210,7 +217,8 @@ def main():
     figure_file = output / f"{run_name}_test_curves.png"
     save_test_summary(figure_file, images, names, curves, sigmas, result, target)
     rms, within_sigma, within_3sigma = curve_errors(images["true_curves"], curves, sigmas)
-    print(f"Model:  {result.model_path}.pt\nFigure: {figure_file}\nRotation curve RMS error: {rms:.1f} km/s")  # noqa: T201
+    # In the target's units: km/s for velocities, Msun km/s for momenta
+    print(f"Model:  {result.model_path}.pt\nFigure: {figure_file}\n{target} curve RMS error: {rms:.4g}")  # noqa: T201
     print(f"Within predicted 1σ: {within_sigma:.0%} of rings ({within_3sigma:.0%} within 3σ)")  # noqa: T201
 
 
