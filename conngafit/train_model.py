@@ -181,7 +181,8 @@ class TrainingResult:
     objective), MSEs of the predicted mean and validation accuracies (NaN on epochs between predict_every; the
     training MSE is always NaN for the DDPMs, which don't predict the training set), each
     validation sample's accuracy every epoch, (n_validation, epochs), and the test set's final loss, MSE, accuracy and
-    accuracy of each sample."""
+    accuracy of each sample. With beta-NLL (gaussian_beta > 0), the *_nlls and final_test_nll also give the plain
+    Gaussian NLL (otherwise NaN)."""
 
     model_path: str
     training_losses: np.ndarray
@@ -194,6 +195,9 @@ class TrainingResult:
     final_test_mse: float
     final_test_accuracy: float
     final_test_specific_accuracy: np.ndarray
+    training_nlls: np.ndarray
+    validation_nlls: np.ndarray
+    final_test_nll: float
 
 
 def weighted_mse_loss(pred, y, w):
@@ -217,6 +221,7 @@ def weighted_beta_nll_loss(pred, y, logvar, w, beta=0.5):
 
 def compute_loss(model, x, y, w, t=None, noise=None):
     """The training loss for a batch of cubes x and labels y, each value weighted by w.
+    If loss function is beta-NLL, also returns plain Gaussian NLL for monitoring.
 
     resblock: Gaussian NLL of (mean, exp(logvar)) if the network predicts its variance (beta-NLL with
         model.gaussian_beta > 0), otherwise MSE.
@@ -225,15 +230,16 @@ def compute_loss(model, x, y, w, t=None, noise=None):
     """
     if isinstance(model, GaussianDiffusion):
         pred_noise, noise = model(x, y, t=t, noise=noise)
-        return weighted_mse_loss(pred_noise, noise, w)
+        return weighted_mse_loss(pred_noise, noise, w), None
 
     output = model(x)
     if model.predict_variance:
         pred, logvar = output
         if model.gaussian_beta > 0:
-            return weighted_beta_nll_loss(pred, y, logvar, w, beta=model.gaussian_beta)
-        return weighted_gaussian_nll_loss(pred, y, logvar, w)
-    return weighted_mse_loss(output, y, w)
+            loss = weighted_beta_nll_loss(pred, y, logvar, w, beta=model.gaussian_beta)
+            return loss, weighted_gaussian_nll_loss(pred.detach(), y, logvar.detach(), w)
+        return weighted_gaussian_nll_loss(pred, y, logvar, w), None
+    return weighted_mse_loss(output, y, w), None
 
 
 def predict_batch(model, x, n_samples=None):
@@ -339,11 +345,11 @@ def train_loop(
         save_batch_outputs); only called on batches that are predicted.
     ema_model: an AveragedModel of model, updated after every optimizer step. Every prediction comes from it
         instead of the raw model.
-    Returns (loss, MSE of the predicted mean), each averaged over all batches in the epoch; the MSE is NaN if no
-    batch was predicted.
+    Returns (loss, MSE of the predicted mean, Gaussian NLL), each averaged over all batches in the epoch; the MSE is
+    NaN if no batch was predicted. Gaussian NLL is NaN unless loss is beta-NLL (see compute_loss).
     """
     model.train()
-    epoch_loss, epoch_mse = 0.0, 0.0
+    epoch_loss, epoch_mse, epoch_nll = 0.0, 0.0, 0.0
     n_predicted = 0  # Batches with predictions, made every predict_every epochs
     num_batches = len(dataloader)
     epoch_grad_norm, n_clipped = 0.0, 0  # Total gradient norm before clipping, and how many batches were clipped
@@ -353,8 +359,10 @@ def train_loop(
         y = y.to(device, non_blocking=True)
         w = w.to(device, non_blocking=True)
 
-        loss = compute_loss(model, x.float(), y.float(), w.float())
+        loss, nll = compute_loss(model, x.float(), y.float(), w.float())
         epoch_loss += loss.item()
+        if nll is not None:
+            epoch_nll += nll.item()
 
         # Backpropagation
         optimizer.zero_grad()
@@ -383,7 +391,10 @@ def train_loop(
     logger.info(
         "Mean gradient norm %.3g, clipped in %d of %d batches", epoch_grad_norm / num_batches, n_clipped, num_batches
     )
-    return epoch_loss / num_batches, (epoch_mse / n_predicted if n_predicted else np.nan)
+    epoch_nll = epoch_nll / num_batches if nll is not None else np.nan
+    if nll is not None:
+        logger.info("Training: avg Gaussian NLL %8f", epoch_nll)
+    return epoch_loss / num_batches, (epoch_mse / n_predicted if n_predicted else np.nan), epoch_nll
 
 
 def evaluate(
@@ -410,12 +421,13 @@ def evaluate(
         save_batch_outputs).
     fixed_draws: for the ddpm network, one (t, noise) pair per batch, so every epoch's denoising
         loss scores the same noisy maps; None draws new ones.
-    Returns (loss, mse, accuracy, specific_accuracy) where mse is the MSE of the predicted mean and
-    specific_accuracy is the accuracy of every sample in the set. The mse and accuracies are NaN without predict.
+    Returns (loss, mse, accuracy, specific_accuracy, nll) where mse is the MSE of the predicted mean,
+    specific_accuracy is the accuracy of every sample in the set and nll is the Gaussian NLL. The mse and accuracies
+    are NaN without predict, and nll unless the loss is beta-NLL (see compute_loss).
     """
     model.eval()
     num_batches = len(dataloader)
-    summed_loss, summed_mse, correct = 0, 0, 0
+    summed_loss, summed_mse, summed_nll, correct = 0, 0, 0, 0
     correct_1sigma = 0  # Values whose predicted 1-sigma includes their label, with an uncertainty
     total = 0
     has_sigma = False
@@ -428,8 +440,10 @@ def evaluate(
             w = w.to(device, non_blocking=True)
 
             t, noise = fixed_draws[batch] if fixed_draws is not None else (None, None)
-            loss = compute_loss(model, x.float(), y.float(), w.float(), t=t, noise=noise)
+            loss, nll = compute_loss(model, x.float(), y.float(), w.float(), t=t, noise=noise)
             summed_loss += loss.item()
+            if nll is not None:
+                summed_nll += nll.item()
             if not predict:  # Predictions are made every predict_every epochs
                 continue
             pred, sigma = predict_batch(model, x.float(), n_samples)
@@ -455,6 +469,7 @@ def evaluate(
     accuracy = correct / total * 100 if total else np.nan
     mean_loss = summed_loss / num_batches
     mse = summed_mse / num_batches if total else np.nan
+    mean_nll = summed_nll / num_batches if nll is not None else np.nan  # Every batch has one, or none does
     if has_sigma:
         logger.info(
             "%s: accuracy %.1f%%, within 1-sigma %.1f%%, avg loss %8f, avg MSE %8f",
@@ -466,8 +481,10 @@ def evaluate(
         )
     else:
         logger.info("%s: accuracy %.1f%%, avg loss %8f, avg MSE %8f", name, accuracy, mean_loss, mse)
+    if np.isfinite(mean_nll):
+        logger.info("%s: avg Gaussian NLL %8f", name, mean_nll)
 
-    return mean_loss, mse, accuracy, specific_accuracy
+    return mean_loss, mse, accuracy, specific_accuracy, mean_nll
 
 
 def training_statistics(dataset, asinh_scale=None):
@@ -667,6 +684,9 @@ def save_history(output, result, training_names, validation_names, testing_names
         hf_diagnostic.create_dataset("final_test_mse", data=result.final_test_mse)
         hf_diagnostic.create_dataset("final_test_accuracy", data=result.final_test_accuracy)
         hf_diagnostic.create_dataset("final_test_specific_accuracy", data=result.final_test_specific_accuracy)
+        hf_diagnostic.create_dataset("training_nlls", data=result.training_nlls)
+        hf_diagnostic.create_dataset("validation_nlls", data=result.validation_nlls)
+        hf_diagnostic.create_dataset("final_test_nll", data=result.final_test_nll)
 
 
 def train(
@@ -858,6 +878,8 @@ def train(
     validation_losses = np.zeros((epochs))
     training_mses = np.zeros((epochs))
     validation_mses = np.zeros((epochs))
+    training_nlls = np.zeros((epochs))  # Plain Gaussian NLL, with beta-NLL; NaN otherwise
+    validation_nlls = np.zeros((epochs))
     validation_accuracies = np.zeros((epochs))
     specific_accuracies = np.zeros((len(validation_data), epochs))  # Each validation sample's accuracy, every epoch
 
@@ -924,7 +946,7 @@ def train(
                 dataset_indices=validation_running_comparisons,
                 **output_settings,
             )
-        training_losses[t], training_mses[t] = train_loop(
+        training_losses[t], training_mses[t], training_nlls[t] = train_loop(
             model,
             train_dataloader,
             optimizer,
@@ -935,7 +957,13 @@ def train(
             n_samples,
             save_training if predict_training else None,
         )
-        validation_losses[t], validation_mses[t], validation_accuracies[t], specific_accuracies[:, t] = evaluate(
+        (
+            validation_losses[t],
+            validation_mses[t],
+            validation_accuracies[t],
+            specific_accuracies[:, t],
+            validation_nlls[t],
+        ) = evaluate(
             eval_model,
             validation_dataloader,
             device,
@@ -971,7 +999,7 @@ def train(
             saved=test_outputs,
             **output_settings,
         )
-    final_test_loss, final_test_mse, final_test_accuracy, final_test_specific_accuracy = evaluate(
+    final_test_loss, final_test_mse, final_test_accuracy, final_test_specific_accuracy, final_test_nll = evaluate(
         eval_model,
         test_dataloader,
         device,
@@ -986,6 +1014,8 @@ def train(
         plotting.save_correlation_plots(test_outputs, targets, diagnostic_output + "_TestCorrelationPlot", epochs - 1)
     logger.info("Testing set loss = %g", final_test_loss)
     logger.info("Testing set MSE = %g", final_test_mse)
+    if np.isfinite(final_test_nll):
+        logger.info("Testing set Gaussian NLL = %g", final_test_nll)
     logger.info("Testing set accuracy = %g", final_test_accuracy)
     logger.info("Testing set specific accuracies:")
     for name, accuracy in zip(testing_names, final_test_specific_accuracy):
@@ -1003,6 +1033,9 @@ def train(
         final_test_mse=final_test_mse,
         final_test_accuracy=final_test_accuracy,
         final_test_specific_accuracy=final_test_specific_accuracy,
+        training_nlls=training_nlls,
+        validation_nlls=validation_nlls,
+        final_test_nll=final_test_nll,
     )
     if save_diagnostics:
         accuracy_label = f"within {ACCURACY_TOLERANCE:g} label std. dev."

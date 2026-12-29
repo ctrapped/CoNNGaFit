@@ -9,7 +9,9 @@ All notable changes to this project are documented here. The format follows
 - `gaussian_beta` hyperparameter (`resblock` and `resblock_2d`, optional, default 0): with `predict_variance`, trains
   with β-NLL (Seitzer et al. 2022, `train_model.weighted_beta_nll_loss`), each value's Gaussian NLL times its predicted
   variance ** β, with no gradient through that factor, so the network can't stop training a value's mean by
-  giving it a large variance. Must be in [0, 1] and needs `predict_variance = true`.
+  giving it a large variance. Must be in [0, 1] and needs `predict_variance = true`. Training then also logs, saves
+  (`training_nlls`, `validation_nlls` and `final_test_nll` in `_LossesAndAccuracies.hdf5`) and plots the plain
+  Gaussian NLL, since β-NLL's own value can rise while the fit improves.
 - Checkpoints during training: the optional `checkpoint_every` hyperparameter (default 5; 0 turns it off) also saves
   the network (its EMA weights and everything `use_model.load_model` needs) every that many epochs, to
   `<run-name>_Epoch<N>.pt` / `.hdf5` beside the final network, each kept, so a run stopped by its time limit leaves

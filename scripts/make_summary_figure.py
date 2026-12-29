@@ -162,13 +162,25 @@ def find_checkpoint(network_dir, run_name=None, epoch=None):
 
 
 def load_history(path, epochs_trained):
-    """The loss and MSE histories up to epochs_trained, all NaN (empty panels) if path doesn't exist."""
-    fields = ("training_losses", "validation_losses", "training_mses", "validation_mses")
+    """The loss and MSE histories up to epochs_trained. NaN if the path doesn't exist.
+    Also loads Gaussian NLL's for runs with beta-nll loss functions (NaN otherwise).
+    """
+
+    fields = (
+        "training_losses",
+        "validation_losses",
+        "training_mses",
+        "validation_mses",
+        "training_nlls",
+        "validation_nlls",
+    )
     if not path.exists():
         print(f"No training history at {path}: the loss and MSE panels are empty")  # noqa: T201
         return SimpleNamespace(**{field: np.full(epochs_trained, np.nan) for field in fields})
-    with h5py.File(path, "r") as f:
-        return SimpleNamespace(**{field: f[field][:epochs_trained] for field in fields})
+    with h5py.File(path, "r") as f:  # Histories from before the Gaussian NLL was saved have no *_nlls
+        return SimpleNamespace(
+            **{field: f[field][:epochs_trained] if field in f else np.full(epochs_trained, np.nan) for field in fields}
+        )
 
 
 class Cubes:

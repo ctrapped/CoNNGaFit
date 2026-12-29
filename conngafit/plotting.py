@@ -402,9 +402,15 @@ def plot_loss(losses, title, ylabel, output):
 def plot_history(output, result, validation_names, loss_label, accuracy_label):
     """Plot a run's training and validation losses (loss_label names the training objective), its validation
     accuracy, and each validation sample's accuracy, to output + "_trainingLoss.png" and so on. result is
-    train_model.train's TrainingResult; accuracy_label says what counts as accurate (e.g. "within 0.1 label std. dev.")."""
+    train_model.train's TrainingResult; accuracy_label says what counts as accurate (e.g. "within 0.1 label std. dev.").
+    With beta-NLL, the plain Gaussian NLL is also plotted."""
     plot_loss(result.training_losses, "Training Loss", loss_label, output + "_trainingLoss.png")
     plot_loss(result.validation_losses, "Validation Loss", loss_label, output + "_validationLoss.png")
+    if np.isfinite(result.training_nlls).any():
+        plot_loss(result.training_nlls, "Training Gaussian NLL", "Gaussian NLL", output + "_trainingGaussianNLL.png")
+        plot_loss(
+            result.validation_nlls, "Validation Gaussian NLL", "Gaussian NLL", output + "_validationGaussianNLL.png"
+        )
 
     # Accuracies are NaN on the epochs between predict_every, so only the predicted epochs are plotted
     epoch_numbers = np.arange(1, len(result.validation_accuracies) + 1)
@@ -437,7 +443,8 @@ def save_test_summary(figure_file, images, names, curves, sigmas, result, target
 
       Row 1: the median-error image's input column density; every image's residual against radius (median, 16-84%
              and 2.5-97.5% bands); predicted against true for every ring of every image (2-d histogram, 1:1 line).
-      Row 2: a histogram of (predicted - true) / predicted 1-sigma against N(0, 1); the MSE and loss histories.
+      Row 2: a histogram of (predicted - true) / predicted 1-sigma against N(0, 1); the MSE and loss histories (the
+             plain Gaussian NLL instead of the loss for beta-NLL runs, whose own value can rise as the fit improves).
       Row 3: the images at the 0th, 25th, 50th, 75th, 90th and 100th percentile of RMS error, each with its true and
              predicted curve.
 
@@ -449,6 +456,11 @@ def save_test_summary(figure_file, images, names, curves, sigmas, result, target
     target: the target the curves are of, e.g. "rotational_velocity".
     Returns each image's RMS error, in target's units.
     """
+    training_nlls = getattr(result, "training_nlls", None)
+    if training_nlls is not None and np.isfinite(training_nlls).any():  # A beta-NLL run
+        loss_histories = (result.training_nlls, result.validation_nlls, "Gaussian NLL")
+    else:
+        loss_histories = (result.training_losses, result.validation_losses, "Loss (training objective)")
     true_curves = images["true_curves"]
     residuals = curves - true_curves
     errors = np.sqrt(np.mean(np.square(residuals), axis=1))  # Each image's RMS error
@@ -538,7 +550,7 @@ def save_test_summary(figure_file, images, names, curves, sigmas, result, target
     # (see set_history_limits)
     for ax, training, validation, title in (
         (ax_mse, result.training_mses, result.validation_mses, "MSE of the mean (scaled labels)"),
-        (ax_loss, result.training_losses, result.validation_losses, "Loss (training objective)"),
+        (ax_loss, *loss_histories),
     ):
         epochs = np.arange(1, len(training) + 1)
         for history, history_label in ((training, "Training"), (validation, "Validation")):
