@@ -605,28 +605,33 @@ DIVERGING_MAP_TARGETS = {
 }
 
 
-def _ring_curve(ring, n_rings, target, values, mass, sigma=None):
+BEAM_AREA_PER_FWHM2 = np.pi / (4 * np.log(2))  # A Gaussian beam's area, in units of its FWHM squared
+
+
+def _ring_curve(ring, n_rings, target, values, mass, sigma=None, beam_pixels=None):
     """A map of target binned into n_rings rings (ring: each pixel's ring, see datasets.ring_index), as
     datasets.radial_profile bins annotations: masses and momenta summed, velocities mass-weighted by mass. With sigma,
-    a per-pixel 1-sigma map, also the curve's 1-sigma, assuming independent pixel errors (otherwise None)."""
+    a per-pixel 1-sigma map, also the curve's 1-sigma (otherwise None), assuming independent pixel errors or, given
+    the beam's FWHM in pixels, errors shared within each beam: the independent 1-sigma times sqrt(pixels per beam)."""
     inside = ring < n_rings  # Pixels in the corners, beyond the image edge, are left out
 
     def ring_sum(a):
         return np.bincount(ring[inside], weights=a[inside], minlength=n_rings)
 
+    beam_factor = 1 if beam_pixels is None else np.sqrt(BEAM_AREA_PER_FWHM2 * beam_pixels**2)
     if target == "mass" or target in MOMENTUM_TARGETS:
-        return ring_sum(values), None if sigma is None else np.sqrt(ring_sum(np.square(sigma)))
+        return ring_sum(values), None if sigma is None else beam_factor * np.sqrt(ring_sum(np.square(sigma)))
     ring_mass = ring_sum(mass)
 
     def per_mass(a):
         return np.divide(a, ring_mass, out=np.zeros(n_rings), where=ring_mass > 0)
 
     curve = per_mass(ring_sum(mass * values))
-    return curve, None if sigma is None else per_mass(np.sqrt(ring_sum(np.square(mass * sigma))))
+    return curve, None if sigma is None else beam_factor * per_mass(np.sqrt(ring_sum(np.square(mass * sigma))))
 
 
 def save_test_map_summary(
-    figure_file, images, names, true_maps, maps, map_sigmas, target, true_mass, detected, n_rings=10
+    figure_file, images, names, true_maps, maps, map_sigmas, target, true_mass, detected, n_rings=10, beam_pixels=None
 ):
     """Save a one-page summary of a network's maps of target over a large testing set to figure_file: the map
     counterpart of save_test_summary.
@@ -649,6 +654,8 @@ def save_test_map_summary(
     detected: (n_images, nY, nX) True where a pixel is detected, e.g. cube.sum(axis=2) > a cutoff in cm^-2 chosen
         for each image's noise.
     n_rings: rings in each radial curve.
+    beam_pixels: each image's beam FWHM in pixels, to scale its curve's 1-sigma for errors shared within a beam (see
+        _ring_curve); None treats pixel errors as independent.
     Returns each image's RMS error over its detected pixels.
     """
     param_label, unit_label, _ = TARGET_SETTINGS[target]
@@ -794,7 +801,8 @@ def save_test_map_summary(
         radii = ring_radii(images["fovs_kpc"][i], n_rings)
         true_curve, _ = _ring_curve(ring, n_rings, target, true_maps[i], true_mass[i])
         sigma_map = None if map_sigmas is None else map_sigmas[i]
-        curve, curve_sigma = _ring_curve(ring, n_rings, target, maps[i], true_mass[i], sigma_map)
+        beam = None if beam_pixels is None else beam_pixels[i]
+        curve, curve_sigma = _ring_curve(ring, n_rings, target, maps[i], true_mass[i], sigma_map, beam)
         ax_curve = axes[5]
         ax_curve.plot(radii, true_curve, "k", lw=2, label="True")
         ax_curve.plot(radii, curve, "--", color="C1", marker="o", ms=3, label="Predicted")

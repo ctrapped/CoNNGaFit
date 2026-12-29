@@ -32,6 +32,7 @@ from conngafit.datasets import (
 )
 from conngafit.logging_setup import add_logging_arguments, configure_logging
 from conngafit.plotting import (
+    BEAM_AREA_PER_FWHM2,
     DIVERGING_MAP_TARGETS,
     LOG_MAP_TARGETS,
     _ring_curve,
@@ -379,14 +380,26 @@ def main():
             curves, sigmas = means[:, k], target_stds
         else:
             ring = ring_index(means.shape[2:], images["fovs_kpc"][0], n_rings)
+            # Curve 1-sigmas assume errors shared within each beam (see _ring_curve)
+            beams = [beam_fwhm_pixels(path, means.shape[-1]) for path in paths]
             binned = [
                 _ring_curve(
-                    ring, n_rings, target, means[i, k], images["true_mass"][i], stds[i, k] if has_stds else None
+                    ring,
+                    n_rings,
+                    target,
+                    means[i, k],
+                    images["true_mass"][i],
+                    stds[i, k] if has_stds else None,
+                    beams[i],
                 )
                 for i in range(len(paths))
             ]
             curves = np.array([curve for curve, _ in binned])
             sigmas = np.array([sigma for _, sigma in binned]) if has_stds else None
+            if has_stds:
+                beam = np.median(beams)
+                factor = np.sqrt(BEAM_AREA_PER_FWHM2) * beam
+                print(f"Ring 1σ scaled by sqrt(pixels per beam): {factor:.2g}x (median beam {beam:.2g} px)")  # noqa: T201
 
             map_figure = output_dir / f"{model_path.name}_test_maps{suffix}.png"
             save_test_map_summary(
@@ -400,6 +413,7 @@ def main():
                 images["true_mass"],
                 images["detected"],
                 n_rings,
+                beams,
             )
             print(f"Map figure: {map_figure}")  # noqa: T201
             if not args.no_showcase:
