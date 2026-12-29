@@ -6,6 +6,10 @@
 
 Training data comes from [VeryObservableFIRE](https://github.com/ctrapped/VeryObservableFIRE) (VOF), which turns FIRE galaxy simulations into synthetic telescope observations paired with the true gas properties at every pixel.
 
+![A FIRE-2 galaxy (m12c, 45° inclination) from the test set: its HI column density, its true radial mass flux through each pixel, and the radial mass flux a network predicted from the HI datacube](examples/m12c_i45_pa90_515.png)
+
+*A galaxy from the test set (FIRE-2 m12c, 45° inclination). Left to right: its observed HI column density, the true radial mass flux through each pixel (inflow is blue, outflow red), and the network's prediction from the HI datacube alone. Gray pixels fall below the detection limit, and the circles show the beam. Made with `scripts/make_summary_figure.py`.*
+
 ## Highlights
 
 - **Networks:** a 3-d residual U-Net (`conngafit/models/unet3d_resblock.py`) that reads a whole spectral datacube and predicts a map (one value per pixel) or a radial curve, optionally with each value's 1σ. Three output heads are available: two fully convolutional heads for large images, and a fully connected head for small images and radial curves. A conditional diffusion model (DDPM, `conngafit/models/unet3d_ddpm.py`) instead samples maps from their posterior, giving each pixel's mean and standard deviation. Both have a 2-d variant (`resblock_2d` and `ddpm_2d`, `conngafit/models/spectral_unet2d.py`) that first compresses each pixel's spectrum with a learned spectral encoder, then predicts the maps with a 2-d U-Net at full map resolution.
@@ -113,7 +117,7 @@ Each path is a VOF output directory, containing one folder per inclination (`i45
 | | `n_fc` (optional, `resblock` only) | Width of the fully connected head's hidden layers (`output_head = "fc"` only) |
 | | `dropout_rate` | Dropout before the output layer |
 | | `predict_variance` | `true` also predicts each value's 1σ uncertainty: the network outputs a mean and log-variance and trains with `nn.GaussianNLLLoss` instead of MSE. Needs `label_scaling = "symmetric"`, `"one-sided"` or `"asinh"` |
-| | `gaussian_beta` (optional) | With `predict_variance`, trains with β-NLL instead: each value's Gaussian NLL times its predicted variance to this power (no gradient through that factor), so values given a large variance still train the mean. In [0, 1]: 0 (the default) is the Gaussian NLL, 0.5 is a good start, 1 trains the mean as MSE does. The training and validation losses are then β-NLL too |
+| | `gaussian_beta` (optional) | With `predict_variance`, trains with β-NLL instead: each value's Gaussian NLL times its predicted variance to this power (no gradient through that factor), so values given a large variance still train the mean. In [0, 1]: 0 (the default) is the Gaussian NLL, 1 trains the mean as MSE does.|
 | | `mass_weight_power` (optional) | Weights each pixel's (or ring's) loss by mass to this power, normalized per image (0: unweighted, the default; 0.5 is a good start). Meant for velocity targets; pixels with no mass aren't trained, so their predictions and 1σ aren't meaningful |
 | DDPM (`ddpm` and `ddpm_2d`) | `n_timesteps`, `schedule` | Diffusion steps, and the noise schedule: `"cosine"` or `"linear"` |
 | | `n_samples` | Posterior samples per prediction. Each sample takes `n_timesteps` denoiser passes, so set `predict_every` to keep predictions during training affordable |

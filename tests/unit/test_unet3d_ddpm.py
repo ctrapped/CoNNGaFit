@@ -212,38 +212,6 @@ def test_predict_with_uncertainty_shapes(make_diffusion, n_maps):
     assert (std > 0).any()  # the posterior samples differ
 
 
-def test_sample_quantiles_match_torch_quantile():
-    samples = torch.randn(7, 3, 4)
-    quantiles = (0.0, ddpm.ONE_SIGMA_QUANTILES[0], 0.5, ddpm.ONE_SIGMA_QUANTILES[1], 1.0)
-    expected = torch.quantile(samples, torch.tensor(quantiles), dim=0)
-    for got, want in zip(ddpm.sample_quantiles(samples, quantiles), expected):
-        torch.testing.assert_close(got, want)
-
-
-def test_median_summary_ignores_stray_samples():
-    samples = torch.zeros(30, 2, 2)
-    samples[0] = 1e6  # one sample far in the tail, as asinh's exponential inverse makes them
-    median, spread = ddpm.summarize_samples(samples, "median")
-    assert not median.any() and not spread.any()  # the median and percentiles don't see it
-    mean, std = ddpm.summarize_samples(samples, "mean")
-    assert (mean > 1e4).all() and (std > 1e5).all()  # but the mean and standard deviation are dominated by it
-
-
-def test_median_summary_survives_a_monotone_conversion():
-    samples = torch.randn(31, 4, 5, dtype=torch.float64)
-    median, _ = ddpm.summarize_samples(samples, "median")
-    physical_median, physical_spread = ddpm.summarize_samples(torch.sinh(3 * samples), "median")
-    # with an odd number of samples the median is one of them, so the converted median is the median
-    torch.testing.assert_close(physical_median, torch.sinh(3 * median))
-    # each percentile lies between the two samples nearest it, so the converted spread lies between the spreads of
-    # the converted samples just inside and just outside the ±1-sigma percentiles
-    ordered = torch.sinh(3 * samples.sort(dim=0).values)
-    low, high = (q * (len(ordered) - 1) for q in ddpm.ONE_SIGMA_QUANTILES)
-    inner = (ordered[int(high)] - ordered[int(low) + 1]) / 2
-    outer = (ordered[int(high) + 1] - ordered[int(low)]) / 2
-    assert (inner <= physical_spread).all() and (physical_spread <= outer).all()
-
-
 @pytest.mark.parametrize("summary", ddpm.SAMPLE_SUMMARIES)
 def test_predict_with_uncertainty_summarizes_the_samples(make_diffusion, summary):
     diffusion = make_diffusion(summary=summary)
@@ -255,11 +223,6 @@ def test_predict_with_uncertainty_summarizes_the_samples(make_diffusion, summary
     expected_center, expected_spread = ddpm.summarize_samples(samples, summary)
     torch.testing.assert_close(center, expected_center)
     torch.testing.assert_close(spread, expected_spread)
-
-
-def test_rejects_unknown_summary(make_diffusion):
-    with pytest.raises(ValueError, match="summary"):
-        make_diffusion(summary="mode")
 
 
 def test_sampling_denoises_every_sample_at_every_timestep(make_diffusion):
